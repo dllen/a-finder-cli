@@ -202,7 +202,7 @@ except Exception:
     run_cmd cb-picks --top "$top" --db "$db" --concurrency 2 --rate 4 --date "$plan_date" \
       || echo "WARN: 可转债榜单同步失败，继续导出（转债页沿用库里上一份榜单）" >&2
   else
-    echo "[2/4] 跳过可转债榜单（--no-cb）"
+    echo "[2/5] 跳过可转债榜单（--no-cb）"
   fi
 
   # ETF 资金看板（2026-11-24 新增）：外部看板快照，与 SQLite 无关。
@@ -212,7 +212,7 @@ except Exception:
     run_py "$ROOT_DIR/scripts/fetch_etf_dashboard.py" \
       || echo "WARN: ETF 看板数据抓取失败，继续导出（看板页沿用上一份快照）" >&2
   else
-    echo "[3/4] 跳过 ETF 看板抓取（--no-etf）"
+    echo "[3/5] 跳过 ETF 看板抓取（--no-etf）"
   fi
 
   # ⚠️ 2026-11-05：「交易计划」「持仓组合」已下线（用户要求），
