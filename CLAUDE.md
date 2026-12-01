@@ -208,7 +208,7 @@ bash a-finder.sh cron                                  # launchd 入口（工作
     cumdays.json       可对比的历史分钟累计曲线
     theme-cum.json     主题分钟累计基准
     theme-minutes.json 每个主题全部 ETF 的分钟线（约 4 MB）
-    leverage.json / xueqiu.json / privatefund.json   另三个看板的数据层
+    leverage.json / privatefund.json   另两个看板的数据层
     meta.json          抓取时间与各数据集 asof
 
 Flask 侧：`/api/etf/{islands,themes,cumdays,theme-cum,theme-minutes,meta}`；

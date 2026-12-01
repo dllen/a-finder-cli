@@ -15,7 +15,6 @@
     data/etf/cumdays.json      可对比的历史日期（分钟累计曲线）
     data/etf/theme-cum.json    主题分钟累计基准
     data/etf/leverage.json     两融看板数据层（DASH_DATA）
-    data/etf/xueqiu.json       雪球监控数据层（XQ）
     data/etf/privatefund.json  私募基金数据层（PF）
     data/etf/meta.json         抓取时间 / 各数据集 asof
 
@@ -314,7 +313,6 @@ def collect(cookie: str) -> dict:
 
     for key, path, var_name in (
         ("leverage", "/leverage/data.js", "DASH_DATA"),
-        ("xueqiu", "/xueqiu/data.js", "XQ"),
         ("privatefund", "/privatefund/data.js", "PF"),
     ):
         # 这些是可选的子看板：某个下线/404 时跳过，不影响主看板数据
@@ -342,7 +340,6 @@ def build_meta(data: dict) -> dict:
             "margin": (margin.get("dates") or [None])[-1],
             "leverage": ((data.get("leverage") or {}).get("index") or {}).get("d", [None])[-1]
             if isinstance((data.get("leverage") or {}).get("index"), dict) else None,
-            "xueqiu": (data.get("xueqiu") or {}).get("asof"),
             "privatefund": (data.get("privatefund") or {}).get("asof"),
             "cum_prev": cum.get("prevDate"),
             "theme_index_lines": {
@@ -386,7 +383,6 @@ def main() -> int:
         "theme-minutes.json": data["theme_minutes"],
         "theme-indices.json": data["theme_indices"],
         "leverage.json": data["leverage"],
-        "xueqiu.json": data["xueqiu"],
         "privatefund.json": data["privatefund"],
         "meta.json": meta,
     }
