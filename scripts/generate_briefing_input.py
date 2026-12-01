@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""从 ETF islands / picks / cb 数据提取每日简报的结构化摘要。
+"""从 ETF islands / daily_picks / cb_picks 提取每日简报的结构化摘要。
 
 产出 data/briefing-input.json，供 DSH 插件投递给 agent 生成 LLM 叙事，
 也供前端在无 LLM 时渲染纯数据兜底版。
+
+⚠️ 股票与可转债的**买卖建议**是确定性硬数据，直接从 SQLite 读
+（daily_picks / cb_picks），带完整价位（买入/止损/目标），不是 LLM 生成。
+LLM 只负责「解读」，买卖建议永远来自数据层。
 
 用法：
     python3 scripts/generate_briefing_input.py [--db hs300.db] [--out data]
@@ -13,6 +17,10 @@ import argparse
 import json
 import sqlite3
 from pathlib import Path
+
+#: 股票建议取「买入信号」榜前 N 只；转债建议取前 N 只。
+STOCK_TOP_N = 8
+CB_TOP_N = 6
 
 
 def extract_intraday(islands: dict) -> dict:
@@ -27,7 +35,6 @@ def extract_intraday(islands: dict) -> dict:
             peak_val = b
             peak_time = t
 
-    # Hourly aggregation from minute bars
     hourly: dict[str, float] = {}
     for t, b in zip(times, bars):
         hh = int(t[:2])
@@ -61,44 +68,91 @@ def extract_sectors(islands: dict) -> dict:
     return {"top_inflow": inflow, "top_outflow": outflow}
 
 
-def extract_picks(picks_path: Path) -> dict:
-    if not picks_path.exists():
-        return {"buy_signals": [], "high_winrate": [], "count_by_group": {}}
+def _rr(buy: float, stop: float, target: float) -> float:
+    """盈亏比 = (目标 - 买入) / (买入 - 止损)。"""
     try:
-        data = json.loads(picks_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {"buy_signals": [], "high_winrate": [], "count_by_group": {}}
-    groups = data.get("groups") or {}
-    buy = groups.get("买入信号") or []
-    high = groups.get("高胜率") or []
-    counts = {k: len(v) for k, v in groups.items()}
-    fields = ("code", "name", "strategy", "day_pct")
-    return {
-        "buy_signals": [{k: r.get(k) for k in fields} for r in buy[:5]],
-        "high_winrate": [{k: r.get(k) for k in fields} for r in high[:3]],
-        "count_by_group": counts,
-    }
+        denom = buy - stop
+        if abs(denom) < 1e-9:
+            return 0.0
+        return round((target - buy) / denom, 2)
+    except (TypeError, ZeroDivisionError):
+        return 0.0
 
 
-def extract_cb(site_data: Path, date: str) -> dict:
-    alerts_path = site_data / "cb-alerts.json"
-    picks_path = site_data / f"cb-picks-{date}.json"
-    alerts_count = 0
-    if alerts_path.exists():
+def extract_stock_advice(conn: sqlite3.Connection, date: str) -> dict:
+    """从 daily_picks 读「买入信号」榜，带完整买卖价位。
+
+    返回 {buy: [...], count_by_group: {...}}。
+    """
+    try:
+        rows = conn.execute(
+            "SELECT code, name, kind, strategy, buy, stop, target, score "
+            "FROM daily_picks WHERE date=? AND kind='买入信号' ORDER BY rank LIMIT ?",
+            (date, STOCK_TOP_N),
+        ).fetchall()
+    except sqlite3.Error:
+        rows = []
+
+    buy = []
+    for r in rows:
+        code, name, kind, strategy, buy_px, stop_px, target_px, score = r
         try:
-            alerts = json.loads(alerts_path.read_text(encoding="utf-8"))
-            alerts_count = len(alerts.get("alerts") or [])
-        except (json.JSONDecodeError, OSError):
-            pass
-    top_picks = []
-    if picks_path.exists():
-        try:
-            data = json.loads(picks_path.read_text(encoding="utf-8"))
-            rows = data.get("picks") or []
-            top_picks = [{"code": r.get("code"), "name": r.get("name"), "score": r.get("score")} for r in rows[:3]]
-        except (json.JSONDecodeError, OSError):
-            pass
-    return {"alerts_count": alerts_count, "top_picks": top_picks}
+            buy_f, stop_f, target_f = float(buy_px), float(stop_px), float(target_px)
+            upside = round((target_f / buy_f - 1) * 100, 1) if buy_f else 0.0
+            risk = round((stop_f / buy_f - 1) * 100, 1) if buy_f else 0.0
+        except (TypeError, ValueError):
+            buy_f, stop_f, target_f, upside, risk = 0.0, 0.0, 0.0, 0.0, 0.0
+        buy.append({
+            "code": code,
+            "name": name,
+            "strategy": strategy,
+            "buy": buy_px,
+            "stop": stop_px,
+            "target": target_px,
+            "score": score,
+            "rr": _rr(buy_f, stop_f, target_f),
+            "upside_pct": upside,
+            "risk_pct": risk,
+        })
+
+    counts = {}
+    try:
+        for r in conn.execute(
+            "SELECT kind, COUNT(*) FROM daily_picks WHERE date=? GROUP BY kind", (date,)
+        ):
+            counts[r[0]] = r[1]
+    except sqlite3.Error:
+        pass
+
+    return {"buy": buy, "count_by_group": counts}
+
+
+def extract_cb_advice(conn: sqlite3.Connection, date: str) -> dict:
+    """从 cb_picks 读可转债建议，带现价/止损/止盈/理由/风险提示。"""
+    try:
+        rows = conn.execute(
+            "SELECT code, name, price, stop_price, tp_price, total_score, reason, risk_note "
+            "FROM cb_picks WHERE trade_date=? ORDER BY rank LIMIT ?",
+            (date, CB_TOP_N),
+        ).fetchall()
+    except sqlite3.Error:
+        rows = []
+
+    buy = []
+    for r in rows:
+        code, name, price, stop_px, tp_px, score, reason, risk_note = r
+        buy.append({
+            "code": code,
+            "name": name,
+            "price": price,
+            "stop": stop_px,
+            "target": tp_px,
+            "score": score,
+            "reason": reason or "",
+            "risk_note": risk_note or "",
+        })
+
+    return {"buy": buy, "alerts": []}
 
 
 def extract_recent_events(islands: dict, n: int = 5) -> list:
@@ -119,14 +173,25 @@ def extract_recent_events(islands: dict, n: int = 5) -> list:
     return events[-4:]
 
 
-def build_briefing_input(etf_dir: Path, site_data: Path, db_path: str | None = None) -> dict:
+def _read_cb_alerts(site_data: Path) -> list:
+    """退出预警（卖出建议）来自 cb-pipeline 实时算的 cb-alerts.json，不是 DB 表。"""
+    path = site_data / "cb-alerts.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data.get("alerts") or []
+    except (json.JSONDecodeError, OSError):
+        return []
+
+
+def build_briefing_input(etf_dir: Path, site_data: Path | None = None, db_path: str | None = None) -> dict:
     islands_path = etf_dir / "islands.json"
     if not islands_path.exists():
         raise FileNotFoundError(f"{islands_path} not found")
     islands = json.loads(islands_path.read_text(encoding="utf-8"))
 
     # Prefer DB date (our own sync is authoritative); fall back to ETF snapshot date.
-    # The external ETF site's daily aggregates can lag behind our DB by hours post-close.
     db_date = ""
     if db_path:
         try:
@@ -148,14 +213,31 @@ def build_briefing_input(etf_dir: Path, site_data: Path, db_path: str | None = N
     date = db_date or etf_date
     is_trading_day = bool(date)
 
-    picks_path = site_data / f"picks-{date}.json"
+    # Read stock + cb advice from DB (full trading levels)
+    stock_advice = {"buy": [], "count_by_group": {}}
+    cb_advice = {"buy": [], "alerts": []}
+    if db_path:
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            stock_advice = extract_stock_advice(conn, date)
+            cb_advice = extract_cb_advice(conn, date)
+            conn.close()
+        except Exception:
+            pass
+    if site_data is not None:
+        cb_advice["alerts"] = _read_cb_alerts(site_data)
+
+    # 盘中资金流来自外部看板，可能落后 DB 一天；记录实际日期避免误导
+    intraday_date = cmp_latest.get("date") or etf_date
+
     return {
         "date": date,
         "is_trading_day": is_trading_day,
+        "intraday_date": intraday_date,
         "intraday": extract_intraday(islands),
         "sectors": extract_sectors(islands),
-        "picks": extract_picks(picks_path),
-        "cb": extract_cb(site_data, date),
+        "stock_advice": stock_advice,
+        "cb_advice": cb_advice,
         "recent_events": extract_recent_events(islands),
     }
 
@@ -172,7 +254,7 @@ def main() -> int:
     out_dir = root / args.out
 
     try:
-        result = build_briefing_input(etf_dir, site_data, db_path=str(root / args.db))
+        result = build_briefing_input(etf_dir, site_data=site_data, db_path=str(root / args.db))
     except FileNotFoundError as e:
         print(f"[briefing] 跳过：{e}")
         return 0

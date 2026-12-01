@@ -57,26 +57,59 @@ class TestBriefingInputExtraction:
         assert len(result["top_inflow"]) <= 3
         assert len(result["top_outflow"]) <= 3
 
-    def test_extracts_picks_from_json(self, tmp_path):
+    def test_extracts_stock_advice_from_db(self, tmp_path):
+        import sqlite3
         mod = _load_script()
-        picks_file = tmp_path / "picks-2026-11-24.json"
-        picks_file.write_text(json.dumps({
-            "date": "2026-11-24",
-            "groups": {
-                "买入信号": [{"rank": 1, "code": "002179", "name": "中航光电", "strategy": "均线突破", "day_pct": 1.83}],
-                "高胜率": [{"rank": 1, "code": "601689", "name": "拓普集团", "strategy": "量价齐升（6次）", "day_pct": 2.63}],
-            },
-        }), encoding="utf-8")
-        result = mod.extract_picks(picks_file)
-        assert result["buy_signals"][0]["code"] == "002179"
-        assert result["high_winrate"][0]["code"] == "601689"
-        assert result["count_by_group"]["买入信号"] == 1
+        db = tmp_path / "test.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE daily_picks (date TEXT, rank INT, kind TEXT, code TEXT, name TEXT, strategy TEXT, buy REAL, stop REAL, target REAL, score REAL)")
+        conn.execute("INSERT INTO daily_picks VALUES ('2026-11-24', 1, '买入信号', '002179', '中航光电', '均线突破', 20.0, 18.0, 24.0, 90.0)")
+        conn.execute("INSERT INTO daily_picks VALUES ('2026-11-24', 2, '买入信号', '601689', '拓普集团', '量价齐升', 54.31, 51.59, 59.74, 66.7)")
+        conn.execute("INSERT INTO daily_picks VALUES ('2026-11-24', 1, '均线', '600887', '伊利股份', '多均线回踩', 33.0, 28.69, 41.62, 71.6)")
+        conn.commit()
+
+        result = mod.extract_stock_advice(conn, "2026-11-24")
+        assert len(result["buy"]) == 2
+        assert result["buy"][0]["code"] == "002179"
+        assert result["buy"][0]["buy"] == 20.0
+        assert result["buy"][0]["stop"] == 18.0
+        assert result["buy"][0]["target"] == 24.0
+        assert result["buy"][0]["rr"] == 2.0  # (24-20)/(20-18)
+        assert result["buy"][0]["upside_pct"] == 20.0
+        assert result["buy"][0]["risk_pct"] == -10.0
+        # 均线 kind 不在买入建议里
+        assert result["count_by_group"]["买入信号"] == 2
+        assert result["count_by_group"]["均线"] == 1
+        conn.close()
 
     def test_missing_picks_returns_empty(self, tmp_path):
+        import sqlite3
         mod = _load_script()
-        result = mod.extract_picks(tmp_path / "nonexistent.json")
-        assert result["buy_signals"] == []
+        db = tmp_path / "empty.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE daily_picks (date TEXT, rank INT, kind TEXT, code TEXT, name TEXT, strategy TEXT, buy REAL, stop REAL, target REAL, score REAL)")
+        conn.commit()
+        result = mod.extract_stock_advice(conn, "2026-11-24")
+        assert result["buy"] == []
         assert result["count_by_group"] == {}
+        conn.close()
+
+    def test_extracts_cb_advice_from_db(self, tmp_path):
+        import sqlite3
+        mod = _load_script()
+        db = tmp_path / "cb.db"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE cb_picks (trade_date TEXT, rank INT, code TEXT, name TEXT, price REAL, stop_price REAL, tp_price REAL, total_score REAL, reason TEXT, risk_note TEXT)")
+        conn.execute("INSERT INTO cb_picks VALUES ('2026-11-24', 1, '111027', '百龙转债', 100.0, 92.0, 120.0, 83.7, '债底保护充分', '')")
+        conn.commit()
+        result = mod.extract_cb_advice(conn, "2026-11-24")
+        assert len(result["buy"]) == 1
+        assert result["buy"][0]["code"] == "111027"
+        assert result["buy"][0]["price"] == 100.0
+        assert result["buy"][0]["stop"] == 92.0
+        assert result["buy"][0]["target"] == 120.0
+        assert result["buy"][0]["reason"] == "债底保护充分"
+        conn.close()
 
     def test_recent_events_from_daily_data(self):
         mod = _load_script()
@@ -105,12 +138,13 @@ class TestBriefingInputExtraction:
         site_data.mkdir(parents=True)
         (site_data / "picks-2026-11-24.json").write_text(json.dumps({"date": "2026-11-24", "groups": {}}), encoding="utf-8")
 
-        result = mod.build_briefing_input(etf_dir, site_data, db_path=None)
+        result = mod.build_briefing_input(etf_dir, site_data=site_data, db_path=None)
         assert result["date"] == "2026-11-24"
         assert result["is_trading_day"] is True
         assert "intraday" in result
         assert "sectors" in result
-        assert "picks" in result
+        assert "stock_advice" in result
+        assert "cb_advice" in result
         assert "recent_events" in result
 
 

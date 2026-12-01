@@ -171,3 +171,49 @@
   .tl-node { padding-left: var(--space-md); }
   .pick-cards { grid-template-columns: 1fr; }
 }
+
+/* ---- 买卖建议表格 ---- */
+.briefing-stock, .briefing-cb {
+  margin-top: var(--space-xl);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--color-rule);
+}
+.briefing-section__title {
+  font-size: var(--text-section);
+  margin-bottom: var(--space-md);
+}
+.advice-table-wrap {
+  overflow-x: auto;
+  background: var(--color-paper-2);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  padding: var(--space-sm);
+}
+.advice-table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 640px;
+  font-size: var(--text-sm);
+}
+.advice-table th, .advice-table td {
+  text-align: left;
+  padding: var(--space-2xs) var(--space-xs);
+  border-bottom: 1px solid var(--color-rule);
+  white-space: nowrap;
+}
+.advice-table th {
+  color: var(--color-muted);
+  font-weight: 400;
+  font-size: var(--text-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.advice-table td.num, .advice-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.advice-table tbody tr:last-child td { border-bottom: none; }
+.advice-code {
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.advice-strategy { color: var(--color-ink-2); }
+.advice-reason { white-space: normal; min-width: 240px; color: var(--color-ink-2); }
+.cb-risk { color: var(--color-bad); font-size: var(--text-xs); }

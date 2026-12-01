@@ -317,7 +317,12 @@ def collect(cookie: str) -> dict:
         ("xueqiu", "/xueqiu/data.js", "XQ"),
         ("privatefund", "/privatefund/data.js", "PF"),
     ):
-        data[key] = parse_js_object(fetch_text(cookie, path), var_name)
+        # 这些是可选的子看板：某个下线/404 时跳过，不影响主看板数据
+        try:
+            data[key] = parse_js_object(fetch_text(cookie, path), var_name)
+        except FetchError as exc:
+            data[key] = {}
+            print(f"[etf-fetch] 跳过 {path}（{exc}）")
 
     return data
 
