@@ -4,9 +4,10 @@
 """
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Union
+from typing import Dict, List, Optional, Union
 
 from candidate_rules import DEFAULT_STRATEGY_RATIOS
+from config import KELLY_UNSTABLE_PENALTY
 
 EVOLVE_BUDGET = 0.30   # 信号策略总预算（均线基线之上）
 MIN_RATIO = 0.05       # 在册策略配额下限（≈top20 榜单的 1 席）
@@ -15,6 +16,17 @@ TRIAL_RATIO = 0.05     # 宽限试跑席位
 MIN_SAMPLES = 30       # 去留判定最小样本量
 WIN_RATE_FLOOR = 0.35  # 胜率下限
 SUPPRESS_L1 = 0.05     # 变化抑制：L1 距离 ≤ 该值不生成新版本
+
+
+@dataclass(frozen=True)
+class KellyGate:
+    """凯利稳定性门禁信息（由 kelly.kelly_params() 汇总而来）。
+
+    stable          前后半段 E 同号（kelly._is_stable）
+    enough_samples  n >= KellyConfig.min_samples（默认 150）
+    """
+    stable: bool
+    enough_samples: bool
 
 
 @dataclass
@@ -70,8 +82,21 @@ def _allocate(names: List[str], exps: Dict[str, float], total: float,
 
 
 def next_config(stats: Dict[str, "object"], ratios: Dict[str, float],
-                active: List[str], universe: List[str]) -> Union[Challenger, NoChange]:
-    """universe = 全部信号策略名；stats = attribute() 输出；返回挑战者或 NoChange。"""
+                active: List[str], universe: List[str],
+                kelly_gate: Optional[Dict[str, "KellyGate"]] = None
+                ) -> Union[Challenger, NoChange]:
+    """universe = 全部信号策略名；stats = attribute() 输出；返回挑战者或 NoChange。
+
+    kelly_gate（可选）：策略名 -> KellyGate，由 kelly.kelly_params() 汇总。
+    不传（或传空 dict）时行为与原来完全一致（向后兼容）。
+    传入时叠加两层凯利修正（**不新增去留门槛**，只调配额与权重）：
+      - 样本不足（enough_samples=False）的在册策略配额归零，
+        但**仍留在 active 里**（保持可观测性，样本可能随时间补足）；
+      - 不稳定（stable=False）的策略配额乘 KELLY_UNSTABLE_PENALTY（默认 0.5）。
+
+    ⚠️ 现有的 expectancy <= 0 / win_rate < 0.35 硬剔除逻辑**保持不变**
+    （见 spec 2026-12-06-generalized-kelly-formula-design §4.3 的自审说明）。
+    """
     base_ma = {k: float(ratios.get(k, v)) for k, v in DEFAULT_STRATEGY_RATIOS.items()}
     active_set = set(active)
 
@@ -95,6 +120,17 @@ def next_config(stats: Dict[str, "object"], ratios: Dict[str, float],
         else:
             off.append(name)
 
+    # 凯利稳定性门禁：样本不足的策略配额归零，但**不从 active 移除**
+    # （保持可观测性，样本可能随时间补足）。
+    # 注意：这里只调整「谁进 positive 分配池」与「权重」，**不新增去留门槛** ——
+    # 上面基于 expectancy / win_rate 的 off 判定保持不变。
+    thin: List[str] = []
+    if kelly_gate:
+        thin = [name for name in positive
+                if name in kelly_gate and not kelly_gate[name].enough_samples]
+        for name in thin:
+            positive.remove(name)
+
     budget = EVOLVE_BUDGET
     if trial and TRIAL_RATIO * len(trial) > budget:
         trial_each = budget / len(trial)
@@ -103,13 +139,20 @@ def next_config(stats: Dict[str, "object"], ratios: Dict[str, float],
         trial_map = {t: TRIAL_RATIO for t in trial}
     remaining = budget - sum(trial_map.values())
     exps = {p: float(getattr(stats[p], "expectancy", 0.0)) for p in positive}
+    # 凯利稳定性降权：不稳定策略的配额权重打折（样本不足的已移出 positive）
+    if kelly_gate:
+        for name in positive:
+            gate = kelly_gate.get(name)
+            if gate is not None and not gate.stable:
+                exps[name] = exps[name] * KELLY_UNSTABLE_PENALTY
     pos_map = _allocate(positive, exps, max(remaining, 0.0), MIN_RATIO, MAX_RATIO) if positive else {}
 
     sig_new: Dict[str, float] = {name: 0.0 for name in universe}
     sig_new.update(pos_map)
     sig_new.update(trial_map)
     sig_new = {k: round(v, 4) for k, v in sig_new.items()}
-    new_active = sorted(set(positive) | set(trial))
+    # thin（样本不足）配额为 0，但**保留在 active** 里以便继续观测与将来复活
+    new_active = sorted(set(positive) | set(trial) | set(thin))
 
     cur_sig = {name: float(ratios.get(name, 0.0)) for name in universe}
     l1 = sum(abs(sig_new.get(n, 0.0) - cur_sig.get(n, 0.0)) for n in universe)
