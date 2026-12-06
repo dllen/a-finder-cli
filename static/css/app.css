@@ -312,3 +312,30 @@ th[data-dir="desc"] .sort-mark{transform:translateY(-2px) rotate(180deg)}
 [data-mode="dark"] .theme-toggle__icon circle{fill:currentColor;stroke:none;}
 [data-mode="dark"] .theme-toggle__icon path{display:none;}
 @media(prefers-color-scheme:dark){:root:not([data-mode]) .theme-toggle__icon circle{fill:currentColor;stroke:none;}:root:not([data-mode]) .theme-toggle__icon path{display:none;}}
+
+/* === 策略稳定性徽章（凯利展示层）===
+   .badge--ok    稳定（前后半段 E 同号）
+   .badge--warn  样本不足（n < kelly_meta.min_samples）
+   .badge--muted 不稳定 / 无凯利信息
+   复用 tokens.css 的语义色：--color-ok / --color-accent / --color-muted。
+   注意不要用 --color-up（本项目的 up 是 A 股红涨，语义是价格方向不是好坏）。 */
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill, 6px);
+  font-size: var(--text-xs, 0.75rem);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.badge--ok {
+  color: var(--color-ok);
+  background: var(--color-ok-soft);
+}
+.badge--warn {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.badge--muted {
+  color: var(--color-muted);
+  background: var(--color-paper-2);
+}

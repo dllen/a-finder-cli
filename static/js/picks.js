@@ -39,6 +39,19 @@ function drawBoard() {
   renderPicksBoard(board, groups, PICKS_COLS, state.sort, state.filter);
 }
 
+// 凯利稳定性徽章。three states：
+//   样本不足（n < KellyConfig.min_samples）/ 稳定（前后半段 E 同号）/ 不稳定
+function stabilityBadge(k) {
+  if (!k) return '<span class="badge badge--muted">—</span>';
+  if (!k.enough_samples) {
+    return '<span class="badge badge--warn">样本不足</span>';
+  }
+  if (k.stable) {
+    return '<span class="badge badge--ok">稳定</span>';
+  }
+  return '<span class="badge badge--muted">不稳定</span>';
+}
+
 function drawStats(d) {
   const el = $('stats');
   if (!el) return;
@@ -53,12 +66,21 @@ function drawStats(d) {
     html += '<section class="panel" aria-labelledby="stats-by-strategy">' +
       '<h3 class="panel__title" id="stats-by-strategy">按策略</h3>' +
       '<table class="ledger"><thead><tr><th>策略</th><th class="num">样本</th>' +
-      '<th class="num">胜率%</th><th class="num">平均收益%</th></tr></thead><tbody>';
+      '<th class="num">胜率%</th><th class="num">平均收益%</th>' +
+      '<th class="num">f*</th><th class="num">建议止损%</th>' +
+      '<th>稳定性</th></tr></thead><tbody>';
     strategies.forEach(r => {
       const cls = r.expectancy > 0 ? 'up' : (r.expectancy < 0 ? 'down' : 'flat');
+      const k = r.kelly || null;
+      const fStar = k ? (k.f_star >= 0 ? '+' : '') + k.f_star.toFixed(2) : '—';
+      const impStop = (k && k.implied_stop !== null && k.implied_stop !== undefined)
+        ? k.implied_stop.toFixed(2) : '—';
       html += `<tr><td>${esc(r.strategy)}</td><td class="num">${r.n}</td>` +
         `<td class="num">${rate(r.win_rate)}</td>` +
-        `<td class="num ${cls}">${signedRet(r.expectancy)}</td></tr>`;
+        `<td class="num ${cls}">${signedRet(r.expectancy)}</td>` +
+        `<td class="num mono">${fStar}</td>` +
+        `<td class="num mono">${impStop}</td>` +
+        `<td>${stabilityBadge(k)}</td></tr>`;
     });
     html += '</tbody></table></section>';
   }
