@@ -64,3 +64,16 @@ PORTFOLIO_10W = {
     "cb_capital": 20000.0,
     "max_cb_positions": 3,
 }
+
+
+# === 广义凯里公式（广义 Kelly，双结局模型 f* = p/l - q/b）===
+# 口径见 docs/superpowers/specs/2026-12-06-generalized-kelly-formula-design.md §1.2。
+# 关键约束：保守校正默认关闭 —— 标准校正参数针对 10~20% 止损，
+# 本系统止损仅 4~8%，开启后所有策略的 f* 都会转负。
+KELLY_MIN_SAMPLES = 150         # 低于此样本量不参与凯利加权
+KELLY_RISK_PER_TRADE = 0.01     # 单笔风险预算（占总资金），反推止损用
+KELLY_HALF_KELLY = 0.5          # 分数凯利系数，反推止损用
+KELLY_STOP_OVERRIDE = False     # 是否用凯利反推的止损覆盖名义止损（默认关）
+KELLY_CONSERVATIVE = False      # 是否启用保守校正（默认关，见上方注释）
+KELLY_UNSTABLE_PENALTY = 0.5    # 不稳定策略的配额降权系数
+KELLY_MIN_HALF_SPLIT = 40       # 前后半段切分所需最小样本量
