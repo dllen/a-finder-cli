@@ -76,10 +76,59 @@ def test_export_does_not_emit_retired_artifacts(tmp_path):
         for gone in ("holdings.json", "plan-dates.json"):
             assert not os.path.exists(os.path.join(data, gone)), gone
         assert not os.path.exists(os.path.join(data, "portfolio"))
-        for page in ("plan.html", "portfolio.html", "decide.html"):
+        # 2026-12-06：ETF 资金看板下线，数据目录也进清理清单
+        assert not os.path.exists(os.path.join(data, "etf")), "data/etf 应被清理"
+        for page in ("plan.html", "portfolio.html", "decide.html", "etf.html"):
             assert not os.path.exists(os.path.join(out, page)), page
+        # ETF 独占的静态资源：导出是「按目录拷 static/」，源文件删了不会让
+        # site/static/ 的旧副本消失 ⇒ 必须由 OBSOLETE_STATIC_FILES 显式删。
+        for rel in ("js/etf-dashboard.js", "css/etf-dashboard.css",
+                    "vendor/echarts.min.js"):
+            assert not os.path.exists(os.path.join(out, "static", rel)), rel
         assert os.path.exists(os.path.join(out, "index.html"))
         assert os.path.exists(os.path.join(out, "cb.html"))
+    finally:
+        os.unlink(db)
+
+
+def test_export_deletes_preexisting_etf_artifacts(tmp_path):
+    """旧部署留下的 ETF 产物必须被导出**主动删掉**（否则等于没下线）。
+
+    这是真实事故场景：gh-pages 上还有上一版发布的 etf.html / data/etf/ /
+    echarts.min.js，新代码只是「不再生成」它们 —— 不清就得永远留着。
+    """
+    import os
+    import tempfile
+    from db_repository import open_db
+    from export_json import export
+
+    fd, db = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    try:
+        open_db(db).close()
+        out = str(tmp_path / "site")
+        export(db, out)
+
+        # 模拟「上一版发布出去的 ETF 产物」
+        stale = [
+            os.path.join(out, "etf.html"),
+            os.path.join(out, "data", "etf", "islands.json"),
+            os.path.join(out, "static", "js", "etf-dashboard.js"),
+            os.path.join(out, "static", "css", "etf-dashboard.css"),
+            os.path.join(out, "static", "vendor", "echarts.min.js"),
+        ]
+        for p in stale:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("stale")
+
+        export(db, out)
+
+        for p in stale:
+            assert not os.path.exists(p), "ETF 旧产物未清理: " + p
+        # 无关文件必须保留（别把清理写成清空）
+        assert os.path.exists(os.path.join(out, "index.html"))
+        assert os.path.exists(os.path.join(out, "data", "stats.json"))
     finally:
         os.unlink(db)
 
