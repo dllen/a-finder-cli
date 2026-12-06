@@ -130,7 +130,7 @@ class TestKellyStopCacheSafety:
         assert "A" in out
         assert out["A"]["implied_stop"] is not None
 
-    def test_params_hash_unchanged_when_override_off(self, monkeypatch):
+    def test_params_hash_unchanged_when_override_off(self, monkeypatch, tmp_path):
         """默认关闭时 params_hash 必须与「无关卡」的基线完全一致。"""
         import config
         from plan_builder import build_plan
@@ -153,15 +153,14 @@ class TestKellyStopCacheSafety:
         from shared_lib.strategy import params_hash
         baseline = params_hash(params)
 
-        import tempfile, os
-        db = os.path.join(tempfile.mkdtemp(), "k.db")
-        try:
-            build_plan(db, "2026-01-02", params=params, ignore_capacity=True)
-        except Exception:
-            pass  # 库是空的，计划内容不重要，只关心缓存键
+        # ⚠️ 注意参数顺序：build_plan(plan_date, db_path)，别写反
+        # （写反会在 cwd 里建一个名为日期的 SQLite 文件）。
+        db = str(tmp_path / "k.db")
+        build_plan("2026-01-02", db, params=params, ignore_capacity=True,
+                   paper_trade=False)
         assert captured.get("phash") == baseline, "默认关闭时缓存键不应改变"
 
-    def test_params_hash_changes_when_override_on(self, monkeypatch):
+    def test_params_hash_changes_when_override_on(self, monkeypatch, tmp_path):
         """开启覆盖后必须换键，否则会命中旧语义的缓存。"""
         import config
         from plan_builder import build_plan
@@ -182,10 +181,7 @@ class TestKellyStopCacheSafety:
         monkeypatch.setattr(db_repository, "get_trade_plan_by_date_and_portfolio", spy)
         monkeypatch.setattr(config, "KELLY_STOP_OVERRIDE", True)
 
-        import tempfile, os
-        db = os.path.join(tempfile.mkdtemp(), "k2.db")
-        try:
-            build_plan(db, "2026-01-02", params=params, ignore_capacity=True)
-        except Exception:
-            pass
+        db = str(tmp_path / "k2.db")
+        build_plan("2026-01-02", db, params=params, ignore_capacity=True,
+                   paper_trade=False)
         assert captured.get("phash") != baseline, "开启覆盖后缓存键必须变"
