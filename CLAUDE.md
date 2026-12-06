@@ -717,6 +717,72 @@ PDF/图片导出、推送通知、多语言、自定义模板、实时盘中更�
   仅新建或轮换凭据时才配置（且必须三个同时设置，否则报错——防止空值静默覆盖）。
 - 本地 `scripts/deploy-worker.sh` 仍可用于首次交互式部署或排障。
 
+# 广义凯里公式（2026-12-06）
+
+`kelly.py` 是**纯函数**模块（无 IO、无 DB 依赖，与 `evolution/attribution.py` 同构）：
+`kelly_params(rows)` → 每策略的 p/b/l/E/f*，`stability(rows)` → 前后半段 E 同号判定，
+`implied_stop(p, b, cfg, l=None)` → 反推止损幅度 `l*`。
+
+## ⚠️ 凯利**不决定仓位金额**（改这块前必读）
+
+用 `hs300.db` 的 16,803 条已判定样本实证检验，结论是**当前边缘水平下不能**：
+
+1. **「只统计止盈止损」是错的** —— time 出场（10 日到期）占 62%（10,450 笔）
+   且是**赢家集中地**（胜率 54.2%）。丢弃后 p 从 0.424 塌到 0.232、
+   E[每笔] 从 +0.027% 变 **−1.377%**。⇒ **time 出场必须计入**
+   （`tests/test_kelly.py::TestKellySampleAccounting` 锁死；已做变异验证）。
+2. **标准保守校正会让 f\* 全部崩溃** —— 文献的 Δl=0.01~0.03 针对 10~20% 止损，
+   本系统止损仅 4~8%，同样绝对值是 **+49% 相对幅度**。
+   ⇒ `config.KELLY_CONSERVATIVE` 默认 **False**。
+3. **正期望策略全都不稳定** —— 按 `(date, code)` 排序对半切，12 个策略里
+   只有 4 个稳定（RSI超卖/KDJ/量价齐升/布林超卖反弹），而**6 个正期望策略
+   一个都不稳定**；唯一「正期望 且 稳定」的 RSI超卖只有 77 条样本（< 150 门槛）。
+   ⇒ 凯利只作**观测指标**，不作仓位决策器。
+
+> 附注（实施期更正）：规格 v1 的「符号一致率 3/8 / Spearman ρ=−1.095」
+> 是在**未排序**的 `rows[:half]` 上算的（SQL 无 ORDER BY），切分点任意。
+> 按日期正确排序后结论只会更强，已在规格 §1.2 与附录更正。
+
+## 三处用法
+
+| 用途 | 位置 | 行为 |
+|---|---|---|
+| 展示层 | `export_json._export_stats()` → `stats.json` | 站点「策略胜率统计」显示 p/b/l/f\*/建议止损/稳定性徽章 |
+| 反推止损 | `plan_builder._build_buy_rows()` | `rationale.implied_stop_pct` 参考值；`config.KELLY_STOP_OVERRIDE=True` 才覆盖止损（**默认 False**） |
+| 稳定性降权 | `evolution/allocator.next_config()` | 不稳定策略配额权重 ×`KELLY_UNSTABLE_PENALTY`(0.5)；样本不足（n<150）配额归零但**留在 active** |
+
+## ⚠️ 四个易错点
+
+1. **`implied_stop` 的方向**：`f*` 对 `l` **单调递减** ⇒ `l*` 越大表示
+   「止损该放更宽」，**不是**「收紧」。等价读法：`l*` 就是
+   「单笔亏损 = 仓位 × l\* = 恰好等于风险预算 1%」的宽度。
+2. **`implied_stop` 的 None 语义**：只有两种情况返回 None ——
+   输入退化（p≤0 或 b≤0）与**负期望**（传了 l 且 `p·b − (1−p)·l ≤ 0`）。
+   负期望策略无论止损多宽都不该开仓，故不给「建议止损」。
+3. **现有 allocator 已在做 expectancy 硬剔除**（`win_rate < 0.35 or expectancy <= 0`），
+   生产中已移除多个策略（KDJ低位金叉等）。凯利**不新增**剔除，只补稳定性维度。
+4. **缓存键安全**：`plan_builder` 的 `params_hash` 只在
+   `KELLY_STOP_OVERRIDE=True` 时才并入 `__kelly_stop_override`。
+   默认不并入 ⇒ 缓存键与改动前一致 ⇒ 不会整库缓存失效、
+   也不会因重算长出第二套 `trade_plan` 行（见「trade_plan 会被回补撑大」）。
+   **改这里时不要无条件把开关并进哈希。**
+
+## f\* 的哨兵约定
+
+`b == 0`（一次没赢）或 `l == 0`（一次没输）时 f\* 无定义，取 **0.0**。
+可交易性请用 `expectancy` 符号与 `implied_stop is None` 判断，
+**不要**用 `f_star` 的正负。
+
+## 数据
+
+`pick_outcomes.exit_reason`（`target`/`stop`/`time`）是 2026-12-06 新增列，
+由 `labeling.judge()` 写入、`upsert_pick_outcomes()` 持久化（漏传该键会 setdefault None）。
+⚠️ 该表由 `db/migrations/2026_08_27_strategy_evolution.sql` 的
+`CREATE TABLE IF NOT EXISTS` 建立，**不在 `db_schema.py` 里**；
+新列靠迁移 `2026_12_06_pick_outcomes_exit_reason.sql`（字典序在建表之后执行，
+所以全新库同样正确）。凯利的**归类只看 `outcome_pct` 符号**，不依赖 `exit_reason`
+（该列是审计/扩展用）。历史行该列为 NULL 时一切照常。
+
 ## Architecture
 
 Entry: `stock_cli.py` → `cli_layer.build_parser/run_cli` (argparse, formatting, Textual UI). Most analysis subcommands take `stocks` (list of `Stock` from `domain_models`) preloaded from local SQLite via `market_data.build_market_from_db` or freshly via `market_data.build_market` (network), then scored through `analysis_service.get_scores`.
