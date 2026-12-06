@@ -88,3 +88,80 @@ class TestKellyFormula:
         rows = [_row("A", 0.10), {"strategy": "A", "win": None, "outcome_pct": None}]
         kp = kelly_params(rows, KellyConfig())["A"]
         assert kp.n == 1
+
+class TestKellySampleAccounting:
+    """防回归：口径错了整套凯利参数就是错的。
+
+    背景：time 出场占已判定样本的 62%（10,450/16,803），胜率 54.2%，
+    是赢家集中地。只统计止盈止损会让 p 从 0.424 塌到 0.232、
+    E[每笔] 从 +0.027% 变 -1.377%。
+    """
+
+    def test_time_exit_samples_are_counted(self):
+        """time 出场样本必须计入 n，不能被丢弃。"""
+        rows = [
+            _row("A", 0.01, exit_reason="time", exit_price=10.1),    # time 盈利
+            _row("A", -0.01, exit_reason="time", exit_price=9.9),    # time 亏损
+            _row("A", 0.20, exit_reason="target", exit_price=12.0),  # 止盈
+            _row("A", -0.10, exit_reason="stop", exit_price=9.0),    # 止损
+        ]
+        kp = kelly_params(rows, KellyConfig())["A"]
+        assert kp.n == 4, "time 出场被丢弃了 —— 这是致命的口径错误"
+
+    def test_time_exit_profit_goes_to_b_and_loss_to_l(self):
+        rows = [
+            _row("A", 0.01, exit_reason="time", exit_price=10.1),
+            _row("A", -0.01, exit_reason="time", exit_price=9.9),
+        ]
+        kp = kelly_params(rows, KellyConfig())["A"]
+        assert abs(kp.b - 0.01) < 1e-9
+        assert abs(kp.l - 0.01) < 1e-9
+        assert abs(kp.p - 0.5) < 1e-9
+
+    def test_binary_only_accounting_would_flip_expectancy(self):
+        """复现设计规格 §1.2 发现 1 的选择偏差。
+
+        构造：多数 time 出场是赢家。若错误地只统计止盈止损，
+        E[每笔] 会从正变负。
+        """
+        # 真实数据的形状：time 出场是「小额盈利」，止损是「较大亏损」
+        rows = [_row("A", 0.02, exit_reason="time") for _ in range(6)]
+        rows += [_row("A", 0.20, exit_reason="target") for _ in range(1)]
+        rows += [_row("A", -0.10, exit_reason="stop") for _ in range(3)]
+        kp = kelly_params(rows, KellyConfig())["A"]
+
+        # 全样本口径：p=0.7，b=(6*0.02+0.20)/7，E = 0.7*b - 0.3*0.10 = +0.002 > 0
+        assert abs(kp.p - 0.7) < 1e-9
+        assert abs(kp.b - (6 * 0.02 + 0.20) / 7) < 1e-9
+        assert kp.expectancy > 0, "全样本口径下 E 必须为正"
+
+        # 只统计止盈止损：p=0.25, E = 0.25*0.20 - 0.75*0.10 = -0.025 < 0
+        binary_p = 1 / 4
+        binary_E = binary_p * 0.20 - (1 - binary_p) * 0.10
+        assert binary_E < 0, "对照组：二元子集口径下 E 确实为负（这就是偏差来源）"
+
+    def test_classification_is_by_outcome_sign_not_exit_reason(self):
+        """p/b/l 的归类只看 outcome_pct 符号，与 exit_reason 无关。
+
+        这是规格 §3.1 的口径决定：出场类型只用于校验与未来扩展，
+        不改变 p/b/l 的归类（否则 time 出场会被排除，引发选择偏差）。
+        """
+        # 同一笔盈利，标成 stop 也仍归入盈利侧
+        rows = [_row("A", 0.05, exit_reason="stop", exit_price=10.5)]
+        kp = kelly_params(rows, KellyConfig())["A"]
+        assert kp.n == 1
+        assert abs(kp.b - 0.05) < 1e-9
+        assert kp.p == 1.0
+
+    def test_legacy_rows_without_exit_reason_still_work(self):
+        """历史行 exit_reason 为 None 时不影响计算。"""
+        rows = [_row("A", 0.10, exit_reason=None), _row("A", -0.05, exit_reason=None)]
+        kp = kelly_params(rows, KellyConfig())["A"]
+        assert kp.n == 2
+        assert abs(kp.p - 0.5) < 1e-9
+
+    def test_zero_outcome_counts_as_loss(self):
+        rows = [_row("A", 0.0)]
+        kp = kelly_params(rows, KellyConfig())["A"]
+        assert kp.p == 0.0
+        assert abs(kp.l - 0.0) < 1e-9
