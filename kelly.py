@@ -33,7 +33,12 @@ class KellyConfig:
 
 @dataclass(frozen=True)
 class KellyParams:
-    """单个策略的凯利参数。b/l/expectancy 均为小数（0.05 = +5%）。"""
+    """单个策略的凯利参数。b/l/expectancy 均为小数（0.05 = +5%）。
+
+    ⚠️ f_star / f_star_adj 的哨兵约定：当 b == 0（一次没赢）或 l == 0（一次没输）
+    时 f* 无定义，取 0.0。此时可交易性由 expectancy 的符号与
+    implied_stop is None 表达，**不要**用 f_star 的正负判断该不该交易。
+    """
     strategy: str
     n: int
     p: float

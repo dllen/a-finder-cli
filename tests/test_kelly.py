@@ -165,3 +165,78 @@ class TestKellySampleAccounting:
         kp = kelly_params(rows, KellyConfig())["A"]
         assert kp.p == 0.0
         assert abs(kp.l - 0.0) < 1e-9
+
+class TestKellyStability:
+    def _dated(self, strategy, sign, count, start=1):
+        """构造同一策略、同一符号、日期递增（按字符串序）的样本。"""
+        rows = []
+        for i in range(count):
+            # 用固定宽度的日期串，保证排序与生成顺序一致
+            date = "2026-%03d" % (start + i)
+            pct = 0.05 if sign > 0 else -0.05
+            rows.append(_row(strategy, pct, date=date))
+        return rows
+
+    def test_same_sign_both_halves_is_stable(self):
+        rows = self._dated("A", 1, 60) + self._dated("A", 1, 60, start=1000)
+        assert stability(rows, KellyConfig())["A"] is True
+
+    def test_opposite_sign_halves_is_unstable(self):
+        rows = self._dated("A", 1, 60) + self._dated("A", -1, 60, start=1000)
+        assert stability(rows, KellyConfig())["A"] is False
+
+    def test_too_few_samples_is_not_stable_and_does_not_raise(self):
+        rows = self._dated("A", 1, 10)
+        assert stability(rows, KellyConfig())["A"] is False
+
+    def test_split_boundary_is_40(self):
+        """KELLY_MIN_HALF_SPLIT=40：39 条判不稳定，40 条才参与判定。"""
+        rows39 = self._dated("A", 1, 39)
+        assert stability(rows39, KellyConfig())["A"] is False
+        # 40 条同号 -> 稳定
+        rows40 = self._dated("A", 1, 40)
+        assert stability(rows40, KellyConfig())["A"] is True
+
+    def test_enough_samples_flag(self):
+        rows = self._dated("A", 1, 200)
+        kp = kelly_params(rows, KellyConfig())["A"]
+        assert kp.enough_samples is True
+        assert kp.n == 200
+
+    def test_not_enough_samples_flag(self):
+        rows = self._dated("A", 1, 100)
+        kp = kelly_params(rows, KellyConfig())["A"]
+        assert kp.enough_samples is False
+
+    def test_threshold_is_configurable(self):
+        rows = self._dated("A", 1, 100)
+        assert kelly_params(rows, KellyConfig(min_samples=100))["A"].enough_samples is True
+        assert kelly_params(rows, KellyConfig(min_samples=101))["A"].enough_samples is False
+
+    def test_empty_rows_returns_empty_dict(self):
+        assert kelly_params([], KellyConfig()) == {}
+        assert stability([], KellyConfig()) == {}
+
+    def test_all_losing_strategy_flags_untradeable(self):
+        """全亏策略（b=0）的 f* 无定义 -> 哨兵 0.0；可交易性由
+        expectancy<0 与 implied_stop is None 表达（规格 §6）。"""
+        rows = self._dated("A", -1, 60)
+        kp = kelly_params(rows, KellyConfig())["A"]
+        assert kp.p == 0.0 and kp.b == 0.0
+        assert kp.expectancy < 0
+        assert kp.f_star == 0.0, "b=0 时 f* 无定义，取哨兵 0.0"
+        assert kp.implied_stop is None
+
+    def test_conservative_mode_is_off_by_default(self):
+        """保守校正默认关闭：f_star_adj 应等于 f_star。"""
+        rows = self._dated("A", 1, 60) + self._dated("A", -1, 30, start=1000)
+        kp = kelly_params(rows, KellyConfig())["A"]
+        assert kp.f_star_adj == kp.f_star
+
+    def test_conservative_mode_makes_f_star_negative(self):
+        """开启保守校正后 f* 大幅下降（这就是默认关闭的原因）。"""
+        rows = self._dated("A", 1, 60) + self._dated("A", -1, 40, start=1000)
+        raw = kelly_params(rows, KellyConfig())
+        adj = kelly_params(rows, KellyConfig(conservative=True))
+        assert raw["A"].f_star > 0
+        assert adj["A"].f_star_adj < raw["A"].f_star
