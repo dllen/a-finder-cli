@@ -97,8 +97,18 @@ OBSOLETE_DATA_GLOBS = (
     "holdings.json",      # 持仓明细
     "confirm-*.json",
 )
-OBSOLETE_DATA_DIRS = ("portfolio",)   # 档位组合目录
-OBSOLETE_PAGES = ("plan.html", "portfolio.html", "decide.html")
+#: 2026-12-06 追加：ETF 资金看板下线，它的 data/etf/ 与 etf.html 也要主动删 ——
+#: 否则 gh-pages 上会继续留着一整页 ETF 看板（含 1 MB 的 echarts 副本）。
+OBSOLETE_DATA_DIRS = ("portfolio", "etf")   # 档位组合目录 + ETF 看板数据
+OBSOLETE_PAGES = ("plan.html", "portfolio.html", "decide.html", "etf.html")
+#: 已下线功能**独占**的静态资源。导出把 static/ 拷到 site/static/ 时是「按目录拷」，
+#: 删掉的源文件不会让 site/static/ 里的旧副本消失 ⇒ 必须显式删，否则 gh-pages 上
+#: 还留着一份 1 MB 的 echarts 与整页 ETF 看板 JS（站点等于没下线）。
+OBSOLETE_STATIC_FILES = (
+    "js/etf-dashboard.js",
+    "css/etf-dashboard.css",
+    "vendor/echarts.min.js",
+)
 
 
 def _cleanup_stale_date_files(data_dir: Path, pick_dates) -> None:
@@ -339,40 +349,7 @@ def _export_briefing_data(data_dir: Path) -> bool:
     json.dump({"dates": dates}, (data_dir / "briefing-dates.json").open("w"), ensure_ascii=False)
     return True
 
-#: ETF 看板数据的来源目录（scripts/fetch_etf_dashboard.py 的输出）。
-#: 做成模块级常量，测试可以 monkeypatch 它。
-ETF_SOURCE_DIR = Path(__file__).parent / "data" / "etf"
 
-
-def _export_etf_data(data_dir: Path) -> bool:
-    """把 data/etf/*.json 拷到静态站，并生成 etf.html。
-
-    数据由 scripts/fetch_etf_dashboard.py 抓取（外部看板快照），
-    **不在 SQLite 里** ⇒ 导出时不依赖 DB，没有数据就跳过（不报错）。
-
-    返回是否生成了 etf.html。
-    """
-    src_dir = ETF_SOURCE_DIR
-    if not src_dir.is_dir():
-        return False
-    names = [
-        "islands.json", "themes.json", "cumdays.json",
-        "theme-cum.json", "theme-minutes.json", "theme-indices.json", "meta.json",
-    ]
-    dst = data_dir / "etf"
-    dst.mkdir(parents=True, exist_ok=True)
-    copied = 0
-    for name in names:
-        src = src_dir / name
-        if not src.exists():
-            continue
-        shutil.copy(src, dst / name)
-        copied += 1
-    if not copied:
-        # 没有任何数据 ⇒ 不生成页面，免得静态站出现一个空看板。
-        shutil.rmtree(dst, ignore_errors=True)
-        return False
-    return True
 
 
 def export(db_path: str, out_dir: str) -> int:
@@ -449,19 +426,6 @@ def export(db_path: str, out_dir: str) -> int:
         if bp.exists():
             bp.unlink()
 
-    # ETF 资金看板（外部快照，与 SQLite 无关）
-    if _export_etf_data(data_dir):
-        (out / "etf.html").write_text(
-            _render_static_page("etf.html",
-                today=_dt_class.now().strftime("%Y-%m-%d"),
-                year=_dt_class.now().year),
-            encoding="utf-8",
-        )
-    else:
-        etf_page = out / "etf.html"
-        if etf_page.exists():
-            etf_page.unlink()
-
     # 404 回退到首页（Pages SPA 惯例），避免陈旧副本
     shutil.copy(out / "index.html", out / "404.html")
 
@@ -511,13 +475,17 @@ def export(db_path: str, out_dir: str) -> int:
     # Favicon
     shutil.copy(src_static / "favicon.svg", static_dir / "favicon.svg")
 
-    # 已下线功能的静态页也一并删除（否则 gh-pages 上还留着）
+    # 已下线功能的静态页与独占静态资源一并删除（否则 gh-pages 上还留着）
     for name in OBSOLETE_PAGES:
         p = out / name
         if p.exists():
             p.unlink()
+    for rel in OBSOLETE_STATIC_FILES:
+        p = static_dir / rel
+        if p.exists():
+            p.unlink()
 
-    print(f"导出完成：picks={len(pick_dates)} → {out}（已下线 plan/portfolio/decide）")
+    print(f"导出完成：picks={len(pick_dates)} → {out}（已下线 plan/portfolio/decide/etf）")
     return 0
 
 

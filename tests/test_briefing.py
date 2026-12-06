@@ -18,45 +18,6 @@ def _load_script():
 
 
 class TestBriefingInputExtraction:
-    def test_extracts_intraday_peak(self):
-        mod = _load_script()
-        islands = {
-            "initData": {
-                "date": "2026-11-24",
-                "times": ["09:31", "14:57", "15:00"],
-                "bars": [10.17, 24.84, 3.88],
-            },
-            "cmpData": {"latest": {"date": "2026-11-24", "amount": 856.21, "netflow": -118.7}},
-            "dailyData": {"dates": ["2026-11-24"], "amount": [856.21], "netflow": [-118.7]},
-            "broadData": {
-                "dates": ["2026-11-24"],
-                "cats": ["沪深300", "中证1000"],
-                "series": {"沪深300": [-36.13], "中证1000": [46.96]},
-                "total": [-115.86],
-            },
-        }
-        result = mod.extract_intraday(islands)
-        assert result["peak_minute"]["time"] == "14:57"
-        assert result["peak_minute"]["amount_yi"] == 24.84
-        assert result["total_amount_yi"] == 856.21
-        assert result["total_netflow_yi"] == -118.7
-
-    def test_extracts_sectors_top3(self):
-        mod = _load_script()
-        islands = {
-            "broadData": {
-                "dates": ["2026-11-24"],
-                "cats": ["沪深300", "中证1000", "科创50", "创业板指"],
-                "series": {"沪深300": [-36.13], "中证1000": [46.96], "科创50": [-12.89], "创业板指": [-11.77]},
-                "total": [-115.86],
-            },
-        }
-        result = mod.extract_sectors(islands)
-        assert result["top_inflow"][0]["name"] == "中证1000"
-        assert result["top_outflow"][0]["name"] == "沪深300"
-        assert len(result["top_inflow"]) <= 3
-        assert len(result["top_outflow"]) <= 3
-
     def test_extracts_stock_advice_from_db(self, tmp_path):
         import sqlite3
         mod = _load_script()
@@ -111,41 +72,46 @@ class TestBriefingInputExtraction:
         assert result["buy"][0]["reason"] == "债底保护充分"
         conn.close()
 
-    def test_recent_events_from_daily_data(self):
-        mod = _load_script()
-        islands = {
-            "dailyData": {
-                "dates": ["2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24"],
-                "netflow": [50.0, -20.0, 903.87, 160.47, -118.7],
-            },
-            "cmpData": {"support": [{"date": "2026-11-20", "amount": 1545.07, "netflow": 903.87}]},
-        }
-        events = mod.extract_recent_events(islands, n=5)
-        assert len(events) >= 1
-        assert any(e["type"] == "放量日" for e in events)
-
     def test_full_build_produces_valid_schema(self, tmp_path):
+        """ETF 下线后：只靠 DB 就能产出 schema，三块 ETF 派生内容为空结构。"""
         mod = _load_script()
-        etf_dir = tmp_path / "etf"
-        etf_dir.mkdir()
-        (etf_dir / "islands.json").write_text(json.dumps({
-            "initData": {"date": "2026-11-24", "times": ["14:57"], "bars": [24.84]},
-            "cmpData": {"latest": {"date": "2026-11-24", "amount": 856.21, "netflow": -118.7}, "support": []},
-            "dailyData": {"dates": ["2026-11-24"], "amount": [856.21], "netflow": [-118.7]},
-            "broadData": {"dates": ["2026-11-24"], "cats": ["沪深300"], "series": {"沪深300": [-36.13]}, "total": [-36.13]},
-        }), encoding="utf-8")
         site_data = tmp_path / "site" / "data"
         site_data.mkdir(parents=True)
-        (site_data / "picks-2026-11-24.json").write_text(json.dumps({"date": "2026-11-24", "groups": {}}), encoding="utf-8")
+        (site_data / "picks-2026-11-24.json").write_text(
+            json.dumps({"date": "2026-11-24", "groups": {}}), encoding="utf-8")
 
-        result = mod.build_briefing_input(etf_dir, site_data=site_data, db_path=None)
+        db = tmp_path / "b.db"
+        import sqlite3
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE daily_prices (code TEXT, trade_date TEXT)")
+        conn.execute("INSERT INTO daily_prices VALUES ('000001', '2026-11-24')")
+        conn.execute("CREATE TABLE daily_picks (date TEXT, rank INT, kind TEXT, code TEXT, name TEXT, strategy TEXT, buy REAL, stop REAL, target REAL, score REAL)")
+        conn.commit()
+        conn.close()
+
+        # 新签名：不再接收 etf_dir，也不再要求 islands.json 存在
+        result = mod.build_briefing_input(site_data=site_data, db_path=str(db))
         assert result["date"] == "2026-11-24"
         assert result["is_trading_day"] is True
-        assert "intraday" in result
-        assert "sectors" in result
+        assert result["intraday"] is None
+        assert result["sectors"] == {"top_inflow": [], "top_outflow": []}
+        assert result["recent_events"] == []
         assert "stock_advice" in result
         assert "cb_advice" in result
-        assert "recent_events" in result
+
+    def test_build_without_db_degrades_to_empty(self, tmp_path):
+        """没有库也不抛异常（ETF 下线前的 FileNotFoundError 硬失败已移除）。"""
+        mod = _load_script()
+        result = mod.build_briefing_input(site_data=tmp_path, db_path=None)
+        assert result["date"] == ""
+        assert result["is_trading_day"] is False
+        assert result["intraday"] is None
+
+    def test_old_etf_extractors_are_gone(self):
+        """三个 ETF 派生函数必须已删除 —— 别让它们悄悄回来。"""
+        mod = _load_script()
+        for name in ("extract_intraday", "extract_sectors", "extract_recent_events"):
+            assert not hasattr(mod, name), f"{name} 应随 ETF 下线一并删除"
 
 
 class TestBriefingRoutes:

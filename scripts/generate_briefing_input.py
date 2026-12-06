@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从 ETF islands / daily_picks / cb_picks 提取每日简报的结构化摘要。
+"""从 daily_picks / cb_picks 提取每日简报的结构化摘要。
 
 产出 data/briefing-input.json，供 DSH 插件投递给 agent 生成 LLM 叙事，
 也供前端在无 LLM 时渲染纯数据兜底版。
@@ -7,6 +7,14 @@
 ⚠️ 股票与可转债的**买卖建议**是确定性硬数据，直接从 SQLite 读
 （daily_picks / cb_picks），带完整价位（买入/止损/目标），不是 LLM 生成。
 LLM 只负责「解读」，买卖建议永远来自数据层。
+
+⚠️ 2026-12-06：**ETF 资金看板已下线**，本脚本不再依赖 data/etf/islands.json。
+原先由外部 ETF 看板快照派生的三块内容（盘中资金流 intraday / 板块净流入 sectors /
+放量事件 recent_events）一并移除，只保留**空结构**以便前端与插件 schema 保持兼容：
+  - intraday: None            （前端 briefing.js 会因此不渲染时间轴区块）
+  - sectors: {top_inflow: [], top_outflow: []}
+  - recent_events: []
+别为了「填满这三块」再去接外部看板 —— 那等于把 ETF 模块悄悄装回来。
 
 用法：
     python3 scripts/generate_briefing_input.py [--db hs300.db] [--out data]
@@ -21,51 +29,6 @@ from pathlib import Path
 #: 股票建议取「买入信号」榜前 N 只；转债建议取前 N 只。
 STOCK_TOP_N = 8
 CB_TOP_N = 6
-
-
-def extract_intraday(islands: dict) -> dict:
-    init = islands.get("initData") or {}
-    times = init.get("times") or []
-    bars = init.get("bars") or []
-    cmp_latest = (islands.get("cmpData") or {}).get("latest") or {}
-
-    peak_time, peak_val = "", 0.0
-    for t, b in zip(times, bars):
-        if b > peak_val:
-            peak_val = b
-            peak_time = t
-
-    hourly: dict[str, float] = {}
-    for t, b in zip(times, bars):
-        hh = int(t[:2])
-        hour_key = f"{hh:02d}:00-{hh+1:02d}:00"
-        hourly[hour_key] = hourly.get(hour_key, 0.0) + b
-    hourly_flow = [{"hour": k, "amount_yi": round(v, 2)} for k, v in sorted(hourly.items())]
-
-    return {
-        "peak_minute": {"time": peak_time, "amount_yi": round(peak_val, 2)},
-        "hourly_flow": hourly_flow,
-        "total_amount_yi": cmp_latest.get("amount", 0),
-        "total_netflow_yi": cmp_latest.get("netflow", 0),
-    }
-
-
-def extract_sectors(islands: dict) -> dict:
-    bd = islands.get("broadData") or {}
-    dates = bd.get("dates") or []
-    if not dates:
-        return {"top_inflow": [], "top_outflow": []}
-    last = len(dates) - 1
-    cats = bd.get("cats") or []
-    series = bd.get("series") or {}
-    items = []
-    for c in cats:
-        vals = series.get(c) or []
-        v = vals[last] if last < len(vals) else 0
-        items.append({"name": c, "netflow_yi": round(v, 2)})
-    inflow = sorted([x for x in items if x["netflow_yi"] > 0], key=lambda x: -x["netflow_yi"])[:3]
-    outflow = sorted([x for x in items if x["netflow_yi"] < 0], key=lambda x: x["netflow_yi"])[:3]
-    return {"top_inflow": inflow, "top_outflow": outflow}
 
 
 def _rr(buy: float, stop: float, target: float) -> float:
@@ -155,24 +118,6 @@ def extract_cb_advice(conn: sqlite3.Connection, date: str) -> dict:
     return {"buy": buy, "alerts": []}
 
 
-def extract_recent_events(islands: dict, n: int = 5) -> list:
-    dd = islands.get("dailyData") or {}
-    dates = dd.get("dates") or []
-    netflows = dd.get("netflow") or []
-    support_dates = {s["date"] for s in (islands.get("cmpData") or {}).get("support") or []}
-    events = []
-    for i in range(max(0, len(dates) - n), len(dates)):
-        d = dates[i]
-        nf = netflows[i] if i < len(netflows) else 0
-        if d in support_dates:
-            events.append({"date": d, "type": "放量日", "detail": f"净流入 {nf:.1f} 亿"})
-        elif nf < -100:
-            events.append({"date": d, "type": "大幅净赎回", "detail": f"净流出 {abs(nf):.1f} 亿"})
-        elif nf > 100:
-            events.append({"date": d, "type": "大幅净申购", "detail": f"净流入 {nf:.1f} 亿"})
-    return events[-4:]
-
-
 def _read_cb_alerts(site_data: Path) -> list:
     """退出预警（卖出建议）来自 cb-pipeline 实时算的 cb-alerts.json，不是 DB 表。"""
     path = site_data / "cb-alerts.json"
@@ -185,13 +130,13 @@ def _read_cb_alerts(site_data: Path) -> list:
         return []
 
 
-def build_briefing_input(etf_dir: Path, site_data: Path | None = None, db_path: str | None = None) -> dict:
-    islands_path = etf_dir / "islands.json"
-    if not islands_path.exists():
-        raise FileNotFoundError(f"{islands_path} not found")
-    islands = json.loads(islands_path.read_text(encoding="utf-8"))
+def build_briefing_input(site_data: Path | None = None,
+                        db_path: str | None = None) -> dict:
+    """提取简报所需的结构化数据（**不依赖任何外部看板**）。
 
-    # Prefer DB date (our own sync is authoritative); fall back to ETF snapshot date.
+    日期以我们自己的 DB 为准（MAX(daily_prices.trade_date)）——
+    ETF 下线前是「DB 日期优先、ETF 快照日期兜底」，现在只剩 DB 一个来源。
+    """
     db_date = ""
     if db_path:
         try:
@@ -203,17 +148,9 @@ def build_briefing_input(etf_dir: Path, site_data: Path | None = None, db_path: 
         except Exception:
             pass
 
-    cmp_latest = (islands.get("cmpData") or {}).get("latest") or {}
-    etf_date = cmp_latest.get("date") or ""
-    if not etf_date:
-        dd = islands.get("dailyData") or {}
-        dates = dd.get("dates") or []
-        etf_date = dates[-1] if dates else ""
-
-    date = db_date or etf_date
+    date = db_date
     is_trading_day = bool(date)
 
-    # Read stock + cb advice from DB (full trading levels)
     stock_advice = {"buy": [], "count_by_group": {}}
     cb_advice = {"buy": [], "alerts": []}
     if db_path:
@@ -227,18 +164,17 @@ def build_briefing_input(etf_dir: Path, site_data: Path | None = None, db_path: 
     if site_data is not None:
         cb_advice["alerts"] = _read_cb_alerts(site_data)
 
-    # 盘中资金流来自外部看板，可能落后 DB 一天；记录实际日期避免误导
-    intraday_date = cmp_latest.get("date") or etf_date
-
     return {
         "date": date,
         "is_trading_day": is_trading_day,
-        "intraday_date": intraday_date,
-        "intraday": extract_intraday(islands),
-        "sectors": extract_sectors(islands),
+        # 以下三项是 ETF 看板下线后的**空结构**，仅用于保持
+        # 前端/插件 schema 兼容（见模块 docstring）。
+        "intraday_date": "",
+        "intraday": None,
+        "sectors": {"top_inflow": [], "top_outflow": []},
         "stock_advice": stock_advice,
         "cb_advice": cb_advice,
-        "recent_events": extract_recent_events(islands),
+        "recent_events": [],
     }
 
 
@@ -249,15 +185,10 @@ def main() -> int:
     args = ap.parse_args()
 
     root = Path(__file__).resolve().parent.parent
-    etf_dir = root / "data" / "etf"
     site_data = root / "site" / "data"
     out_dir = root / args.out
 
-    try:
-        result = build_briefing_input(etf_dir, site_data=site_data, db_path=str(root / args.db))
-    except FileNotFoundError as e:
-        print(f"[briefing] 跳过：{e}")
-        return 0
+    result = build_briefing_input(site_data=site_data, db_path=str(root / args.db))
 
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "briefing-input.json"

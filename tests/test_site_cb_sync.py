@@ -113,18 +113,30 @@ def test_cb_failure_is_tolerated():
 
 
 def test_site_reports_four_steps():
-    """步骤编号 [1/4] ~ [4/4]（2026-11-24 加了 ETF 看板抓取这一步）。"""
+    """步骤编号 [1/4] ~ [4/4]。
+
+    ⚠️ 2026-12-06：ETF 资金看板下线后，流水线从 5 步回到 4 步
+    （同步选股 → 转债 → 导出 → 简报输入）。若将来再加步骤，这里要一起改。
+    """
     body = _cmd_site_body()
-    for tag in ("[1/5]", "[2/5]", "[3/5]", "[4/5]", "[5/5]"):
+    for tag in ("[1/4]", "[2/4]", "[3/4]", "[4/4]"):
         assert tag in body, f"缺步骤编号 {tag}"
-    assert "[2/2]" not in body, "仍是旧的两步编号"
-    assert "[1/4]" not in body and "[4/4]" not in body, "仍是旧的四步编号"
+    assert "[1/5]" not in body and "[5/5]" not in body, "ETF 下线后不该再有 5 步编号"
 
 
-def test_help_documents_no_etf():
+def test_help_no_longer_lists_etf_option():
+    """ETF 已下线：site 的用法行不该再把 --no-etf 当成可用选项列出来。
+
+    允许帮助里存在一句「已下线」的说明（便于老用户理解为什么参数没了），
+    但**不能再出现在用法签名/选项说明里** —— 那会让人以为还能用。
+    """
     text = _text()
     help_pos = text.index("print_help() {")
-    assert "--no-etf" in text[help_pos:], "print_help 的 site 说明没写 --no-etf"
+    help_text = text[help_pos:]
+    usage = [ln for ln in help_text.splitlines() if ln.strip().startswith("site [DB]")]
+    assert usage, "帮助里找不到 site 用法行"
+    assert "--no-etf" not in usage[0], "site 用法行仍列着已下线的 --no-etf"
+    assert "ETF 看板抓取" not in help_text, "流程说明仍含已删除的 ETF 抓取步骤"
 
 
 def test_help_documents_no_cb():

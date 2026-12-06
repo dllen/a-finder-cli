@@ -192,87 +192,89 @@ bash a-finder.sh cron                                  # launchd 入口（工作
    `db_repository` 里的 plan 函数 / `shared_lib/plan_rows.py`）：
    它们不再被页面调用，但保留着可降低回滚成本。要彻底删需连带清理引用与测试。
 
-# ETF 资金看板（2026-11-24 新增）
+# 已下线功能：ETF 资金看板（2026-12-06，用户要求）
 
-把外部「重点 ETF 资金看板」（`jinke.app.workbuddy.host`，需访问密码）复刻进本项目。
-页面 `/etf`，五个部分：盘中分钟观测 / 放量信号对比 / 日度资金全景 / ETF 两融资金 / 主题分时。
+**用户原话**：「下线 etf 模块」。澄清后确认：**连页面带数据一起下**（不是只停产出），
+并接受每日简报少掉 ETF 派生内容。
 
-## 数据不走 SQLite
+## 删掉的东西
 
-这些是 ETF 资金流数据，**本项目库里没有对应表**。数据由
-`scripts/fetch_etf_dashboard.py` 抓外部看板快照，落在 `data/etf/*.json`：
+| 类别 | 内容 |
+|---|---|
+| 页面 | `templates/etf.html` |
+| 前端 | `static/js/etf-dashboard.js`、`static/css/etf-dashboard.css` |
+| 依赖 | `static/vendor/echarts.min.js`（1.07 MB，**只有 ETF 页在用**） |
+| 路由 | `/etf` + `/api/etf/{islands,themes,cumdays,theme-cum,theme-minutes,theme-indices,meta}` |
+| 抓取 | `scripts/fetch_etf_dashboard.py` |
+| 数据 | `data/etf/*.json` |
+| 流水线 | `a-finder.sh site` 的 ETF 抓取步骤 + `--no-etf`（**5 步回到 4 步**） |
+| 插件 | `etf` 参数、状态行 ETF 段、`readEtfLatestDate()`（`dsh-a-finder-sync`） |
+| 测试 | `tests/test_etf_dashboard.py`（41 用例） |
 
-    islands.json       主数据层（initData/cmpData/typData/dailyData/histData/
-                       postHol/broadData/fflowData/cumData/marginData）
-    themes.json        主题清单（第五部分）
-    cumdays.json       可对比的历史分钟累计曲线
-    theme-cum.json     主题分钟累计基准
-    theme-minutes.json 每个主题全部 ETF 的分钟线（约 4 MB）
-    leverage.json / privatefund.json   另两个看板的数据层
-    meta.json          抓取时间与各数据集 asof
+## 每日简报的连带影响（**改简报前必读**）
 
-Flask 侧：`/api/etf/{islands,themes,cumdays,theme-cum,theme-minutes,meta}`；
-静态侧：`data/etf/*.json`（`export_json._export_etf_data` 拷过去，没有数据就不生成 `etf.html`）。
+简报原有三块内容全部来自 ETF 快照 `data/etf/islands.json`，已一并移除：
 
-## 抓取器的三个坑（改这块前先读）
+- 「盘中资金流」`intraday` → 现在恒为 **`null`**
+- 「板块净流入 Top3」`sectors` → 现在恒为 `{top_inflow: [], top_outflow: []}`
+- 「放量事件」`recent_events` → 现在恒为 `[]`
 
-1. **网关要求每个请求都带 `?sharecode=`**（含 `POST /api/verify`）。
-   缺了返回 403，但页面写的是「链接不完整」——看不出是缺参数。
-2. **网关发两个 `Set-Cookie`**（`__wb_rsc` + `etf_auth`）。
-   `resp.headers.get("Set-Cookie")` 只返回第一个 ⇒ 必须 `get_all()`。
-3. **Cookie 头要写 `etf_auth=<值>`** —— 只给值不是合法 Cookie 头。
+`scripts/generate_briefing_input.py` 原本在 islands.json 缺失时 **`raise FileNotFoundError`**
+（硬失败），现在改为**不依赖任何外部看板**：日期只取 `MAX(daily_prices.trade_date)`，
+选股建议与转债建议照旧从 SQLite 读。
 
-另：主看板 `data.js` 的**键名不带引号**、末行多一个右括号闭外层对象 ⇒
-不能整体 `JSON.parse`，抓取器逐行按「键: {JSON}」切（`parse_islands`）。
+前端 `briefing.js`：三者都空时**整块不渲染**（不是留一句「暂无盘中数据」占版面）。
+插件 prompt：明确「intraday 为 null ⇒ intraday_nodes 输出 `[]`，**不要编造**资金流」。
 
-## 与原站的差异（有意为之）
+⚠️ **不要为了「填满这三块」再去接外部看板** —— 那等于把 ETF 模块悄悄装回来。
 
-- 原站分钟线是**实时**的（轮询它自己的 `/api/hq` 代理）。本项目**不引入那套代理**，
-  用抓取时刻的静态快照，页面顶部标「数据截至」⇒ 不会给出「看着实时、其实昨天」的假象。
-- 主题分时的价格参照线是三级选择：**真实指数优先**（东财 `/api/idxminute` →
-  新浪 `/api/kline` → 等权合成兜底），选中了哪条会显示在页面的状态条上。
-  ⚠️ **2026-11-25 更正**：早先写的「东财指数分钟接口一律 upstream unavailable」是**错的**
-  —— 那次只是赶上瞬时故障。实测 idxminute 对**绝大多数 secid 都正常**，
-  只有上证 `000001`（1./0./2. 三种前缀都试过）**稳定失败**。
-  ⇒ 该失败是**按 secid 的**，不是接口整体不可用。
-- **idxminute 的两个实测事实**（2026-11-25）：
-  ① `datalen` 被**完全忽略** —— 传 4 / 100 / 242 返回的都是当日全部分时（09:30→当前）；
-  ② 时间戳**没有秒**（`"2026-11-25 09:30"`），而 `ktrends` 有秒（`"…09:30:00"`）⇒
-     两种格式都要能解析。
-- ECharts 已**本地托管**（`static/vendor/echarts.min.js`，6.0.0）。
-  ⚠️ 原站那份 1.07 MB 明文，必须进 `static/vendor/` 一起导出，
-  否则静态站图表全空白（`export_json` 拷整个 `static/vendor/`）。
+## 老产物必须主动删（否则等于没下线）
 
-## 流水线
+`export_json.py` 已把 ETF 产物登记进三个清理常量：
 
-`a-finder.sh site` 的第 3 步会跑抓取器（失败只告警、不中止导出）；
-`--no-etf` 跳过。DSH 插件 `dsh-a-finder-sync` 透传 `--no-etf`（`etf: false`），
-**不重写**这一步 —— 与转债 `--no-cb` 同一套模式。
+```python
+OBSOLETE_PAGES       += ("etf.html",)
+OBSOLETE_DATA_DIRS   += ("etf",)          # data/etf/
+OBSOLETE_STATIC_FILES = ("js/etf-dashboard.js",
+                        "css/etf-dashboard.css",
+                        "vendor/echarts.min.js")
+```
 
-## 踩过的坑
+`OBSOLETE_STATIC_FILES` 是**这次新加的第三类**：导出把 `static/` 按目录拷到
+`site/static/`，源文件删了**不会**让 `site/static/` 里的旧副本消失 ——
+不显式删就会在 gh-pages 上留一份 1 MB 的 echarts + 整页看板 JS。
 
-- **路由注册在 `return app` 之后 = 死代码**。ETF 路由块一度插在 `@app.get("/cb")`
-  之前且自带 `return app` ⇒ `/cb` 变成死代码、访问 404，而 `/etf` 正常，
-  极易误判成「CB 功能坏了」。`tests/test_etf_dashboard.py::TestRouteOrdering` 锁死。
-- **CSS 没被 `base.html` 引入 ⇒ 图表 canvas 高度 0**（页面看着有表格、图全空白）。
-  `etf-dashboard.css` 已在 `base.html` 里 link。
-- **前端 JS 语法错误会静默让整页无图**（模块不执行，控制台才有报错）。
-  改完必须真的在浏览器里跑一遍；`tests/test_etf_dashboard.py` 用 `node --check` 兜一道。
+## 恢复时按这个反向加回来
 
+1. 从 git 恢复上个提交之前的 `templates/etf.html` / `static/js/etf-dashboard.js` /
+   `static/css/etf-dashboard.css` / `static/vendor/echarts.min.js` /
+   `scripts/fetch_etf_dashboard.py` / `tests/test_etf_dashboard.py`
+2. 恢复 `app.py` 的 `/etf` 与 `/api/etf/*` 路由（参考 git history）
+3. 恢复 `export_json._export_etf_data()` 与 `export()` 里的 etf.html 分支，
+   并把 `etf.html` / `etf` / 三个静态资源**从** `OBSOLETE_*` 里移除
+4. 恢复 `base.html` 的 css link、`nav.html` 的入口、`api.js` 的 fetchEtf*
+5. 恢复 `a-finder.sh` 的第 3 步与 `--no-etf`（4 步 → 5 步，注意同步改测试里的步骤断言）
+6. 恢复插件 `etf` 参数（sync.js / index.js / client.js / README）
+7. 恢复 `generate_briefing_input.py` 的三个 extractor 与 `etf_dir` 参数
 
 # 每日简报（2026-11-25 新增）
 
-站点 `/briefing` 页面，以时间流方式呈现每日市场简报（选股信号 + ETF 资金流 + 可转债）。
+站点 `/briefing` 页面，以时间流方式呈现每日市场简报（选股买入建议 + 可转债建议/预警）。
+
+> ⚠️ 2026-12-06：**ETF 资金看板已下线**（见「已下线功能：ETF 资金看板」一节）。
+> 简报原有的「盘中资金流 / 板块净流入 Top3 / 放量事件」三块随之下线，
+> 现在 `intraday` 恒为 `null`、`sectors` 与 `recent_events` 为空结构。
+> 前端在三者都空时**整块不渲染**；插件 prompt 要求 `intraday_nodes` 输出 `[]`。
 
 ## 数据流
 
 ```
-a-finder.sh site [5/5] → scripts/generate_briefing_input.py → data/briefing-input.json
+a-finder.sh site [4/4] → scripts/generate_briefing_input.py → data/briefing-input.json
 DSH 插件 performSync 完成 → deliverBriefingTask → agent 生成叙事 → site/data/briefing-YYYY-MM-DD.json
 前端 /briefing → 读 LLM 版（优先）或 input 兜底版
 ```
 
-- **briefing-input.json**：Python 侧确定性提取（intraday peak/hourly、sectors top3、picks、cb alerts、recent events）
+- **briefing-input.json**：Python 侧确定性提取（picks 买入建议、cb alerts）；ETF 派生三项已下线为空结构
 - **LLM 叙事**：插件投递 one-shot prompt 到 DSH 会话，agent 生成 JSON 写回 site/data/
 - **兜底**：无 LLM 文件时前端用 input 数据 + 规则短句渲染（italic muted 风格）
 - **非交易日**：input 里 `is_trading_day: false`，插件不投递

@@ -27,7 +27,6 @@ import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   readCbLatestDate,
-  readEtfLatestDate,
   readLatestTradeDate,
   readPublishedDate,
   resolveProjectDir,
@@ -66,9 +65,6 @@ export function apply(ctx, config = {}) {
     // The pipeline syncs the bond board by default; `cb: false` only opts out
     // (the plugin passes --no-cb, it never runs the bond step itself).
     cb: config.cb !== false,
-    // Same pattern for the ETF board snapshot (2026-11-24): the pipeline
-    // refreshes it by default; `etf: false` only opts out.
-    etf: config.etf !== false,
     timeoutMs: config.timeoutMs ?? 30 * 60 * 1000,
     remindTime: config.remindTime ?? DEFAULT_REMIND_TIME,
     timeZone: config.timeZone ?? 'Asia/Shanghai',
@@ -107,10 +103,9 @@ export function apply(ctx, config = {}) {
    *
    * @param {boolean} push - Whether this run should publish.
    * @param {boolean} cb - Whether this run should sync the bond board.
-   * @param {boolean} etf - Whether this run should refresh the ETF board snapshot.
    * @returns {Promise<object>} A structured run result.
    */
-  const performSync = async (push, cb, etf) => {
+  const performSync = async (push, cb) => {
     if (running !== null) {
       return { ok: false, busy: true, message: '已有同步在进行中，请等待其完成。' }
     }
@@ -119,7 +114,7 @@ export function apply(ctx, config = {}) {
       try {
         projectDir = await resolveProjectDir(settings.projectDir)
         const startedAt = new Date().toISOString()
-        await log(projectDir, '[' + startedAt + '] sync start push=' + push + ' cb=' + cb + ' etf=' + etf)
+        await log(projectDir, '[' + startedAt + '] sync start push=' + push + ' cb=' + cb)
         const result = await runSitePipeline({
           projectDir,
           db: settings.db,
@@ -127,7 +122,6 @@ export function apply(ctx, config = {}) {
           out: settings.out,
           push,
           cb,
-          etf,
           timeoutMs: settings.timeoutMs,
         })
         const latest = await readLatestTradeDate(join(projectDir, settings.db)).catch(() => '')
@@ -135,10 +129,7 @@ export function apply(ctx, config = {}) {
         // A database created before the bond tables existed has no cb_picks;
         // that is a legitimate state, so an unreadable date degrades to ''.
         const cbLatest = await readCbLatestDate(join(projectDir, settings.db)).catch(() => '')
-        // The ETF board lives outside SQLite (data/etf/meta.json); a missing
-        // snapshot degrades to '' exactly like a missing bond board.
-        const etfLatest = await readEtfLatestDate(join(projectDir, 'data', 'etf')).catch(() => '')
-        const message = summarize(result, latest, published, cbLatest, etfLatest)
+        const message = summarize(result, latest, published, cbLatest)
         await log(projectDir, '[' + new Date().toISOString() + '] sync end ok=' + result.ok + ' code=' + result.code)
         // Keep the tail of a failed run next to the outcome: the button only
         // shows the summary, so without this the reason is lost.
@@ -155,7 +146,7 @@ export function apply(ctx, config = {}) {
             ('[a-finder-sync] briefing: ' + (outcome.detail ?? outcome.action))
           }).catch(() => {})
         }
-        return { ok: result.ok, result, latest, published, cbLatest, etfLatest, message }
+        return { ok: result.ok, result, latest, published, cbLatest, message }
       } catch (error) {
         const message = '同步失败：' + (error instanceof Error ? error.message : String(error))
         if (projectDir !== '') await log(projectDir, '[' + new Date().toISOString() + '] ' + message)
@@ -165,7 +156,6 @@ export function apply(ctx, config = {}) {
           latest: '',
           published: '',
           cbLatest: '',
-          etfLatest: '',
           message,
         }
       }
@@ -181,7 +171,7 @@ export function apply(ctx, config = {}) {
   ctx.tools.register({
     name: 'a_finder_sync',
     description:
-      '同步 a-finder 沪深300 行情数据：抓取最新交易日行情、重算选股榜单、同步可转债榜单、刷新 ETF 资金看板快照、导出静态站点并推送到 gh-pages。' +
+      '同步 a-finder 沪深300 行情数据：抓取最新交易日行情、重算选股榜单、同步可转债榜单、导出静态站点并推送到 gh-pages。' +
       '在用户要求「补齐今天数据」「同步行情」「发布站点」时调用。返回本次同步的结果摘要与最新数据日期。',
     parameters: {
       type: 'object',
@@ -194,18 +184,13 @@ export function apply(ctx, config = {}) {
           type: 'boolean',
           description: '是否同步可转债榜单；默认 true。只想更新股票行情与选股时传 false。',
         },
-        etf: {
-          type: 'boolean',
-          description: '是否抓取 ETF 资金看板快照；默认 true。外部看板不可达时可传 false 跳过。',
-        },
       },
     },
     output: TOOL_OUTPUT,
     async execute(args) {
       const push = args?.push === undefined ? settings.push : Boolean(args.push)
       const cb = args?.cb === undefined ? settings.cb : Boolean(args.cb)
-      const etf = args?.etf === undefined ? settings.etf : Boolean(args.etf)
-      const outcome = await performSync(push, cb, etf)
+      const outcome = await performSync(push, cb)
       return outcome.message
     },
   })
@@ -263,8 +248,7 @@ export function apply(ctx, config = {}) {
               const latest = await readLatestTradeDate(join(projectDir, settings.db)).catch(() => '')
               const published = await readPublishedDate(join(projectDir, settings.out, 'data')).catch(() => '')
               const cb = await readCbLatestDate(join(projectDir, settings.db)).catch(() => '')
-              const etf = await readEtfLatestDate(join(projectDir, 'data', 'etf')).catch(() => '')
-              send(200, { ok: true, running: running !== null, latest, published, cb, etf })
+              send(200, { ok: true, running: running !== null, latest, published, cb })
               return
             }
 
@@ -272,8 +256,7 @@ export function apply(ctx, config = {}) {
               const body = await readJsonBody(req)
               const push = body.push === undefined ? settings.push : Boolean(body.push)
               const cb = body.cb === undefined ? settings.cb : Boolean(body.cb)
-              const etf = body.etf === undefined ? settings.etf : Boolean(body.etf)
-              const outcome = await performSync(push, cb, etf)
+              const outcome = await performSync(push, cb)
               send(outcome.ok ? 200 : 500, {
                 ok: outcome.ok,
                 busy: outcome.busy === true,
@@ -281,7 +264,6 @@ export function apply(ctx, config = {}) {
                 latest: outcome.latest ?? '',
                 published: outcome.published ?? '',
                 cb: outcome.cbLatest ?? '',
-                etf: outcome.etfLatest ?? '',
               })
               return
             }

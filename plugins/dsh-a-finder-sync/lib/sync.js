@@ -88,35 +88,9 @@ export async function readPublishedDate(siteDataDir) {
  * @param {string} options.out - Export directory name inside the repository.
  * @param {boolean} options.push - Whether to publish to gh-pages.
  * @param {boolean} options.cb - Whether the pipeline should sync the bond board.
- * @param {boolean} options.etf - Whether the pipeline should refresh the ETF board snapshot.
  * @param {number} options.timeoutMs - Hard limit for the whole run.
  * @returns {Promise<{ok: boolean, code: number, output: string, timedOut: boolean}>} Run result.
  */
-/**
- * Read the newest ETF board date from the fetched snapshot's meta.json.
- *
- * The ETF board is not in SQLite: scripts/fetch_etf_dashboard.py writes
- * data/etf/meta.json with a "latest" block whose etf_flow is the newest
- * trading day the snapshot carries. A missing or unreadable file means the
- * snapshot was never fetched — that degrades to '', same as the bond board.
- *
- * @param {string} etfDataDir - Directory holding meta.json (data/etf).
- * @returns {Promise<string>} ISO date, or '' when unknown.
- */
-export async function readEtfLatestDate(etfDataDir) {
-  try {
-    const raw = await readFile(join(etfDataDir, 'meta.json'), 'utf8')
-    const meta = JSON.parse(raw)
-    const latest = meta && typeof meta === 'object' ? meta.latest : null
-    if (!latest || typeof latest !== 'object') return ''
-    const flow = typeof latest.etf_flow === 'string' ? latest.etf_flow : ''
-    const daily = typeof latest.daily === 'string' ? latest.daily : ''
-    return flow || daily
-  } catch {
-    return ''
-  }
-}
-
 export function runSitePipeline(options) {
   const {
     projectDir,
@@ -125,7 +99,6 @@ export function runSitePipeline(options) {
     out = 'site',
     push = true,
     cb = true,
-    etf = true,
     timeoutMs = DEFAULT_TIMEOUT_MS,
   } = options
 
@@ -135,9 +108,6 @@ export function runSitePipeline(options) {
   const args = ['a-finder.sh', 'site', db, String(top), out]
   if (push) args.push('--push')
   if (cb === false) args.push('--no-cb')
-  // Same for the ETF board (2026-11-24): the pipeline owns that step too —
-  // we only pass the opt-out, never re-implement it here.
-  if (etf === false) args.push('--no-etf')
 
   return new Promise((resolvePromise) => {
     const child = spawn('/bin/bash', args, {
@@ -203,10 +173,9 @@ export async function resolveProjectDir(configured) {
  * @param {string} latest - Newest date the database now carries.
  * @param {string} published - Newest date the site now carries.
  * @param {string} cbLatest - Newest date the bond board now carries, or ''.
- * @param {string} etfLatest - Newest date the ETF board snapshot carries, or ''.
  * @returns {string} A short human-readable summary.
  */
-export function summarize(result, latest, published, cbLatest, etfLatest) {
+export function summarize(result, latest, published, cbLatest) {
   if (result.timedOut) {
     return '同步超时（超过时限仍未结束），已终止。'
   }
@@ -220,8 +189,5 @@ export function summarize(result, latest, published, cbLatest, etfLatest) {
   // Omitted when empty: a database without a bond board should not read as if
   // the board had synced to an empty date.
   if (cbLatest) parts.push(`可转债榜单 ${cbLatest}`)
-  // Same omission rule as the bond board: a never-fetched snapshot must not
-  // read as if the board had synced to an empty date.
-  if (etfLatest) parts.push(`ETF 看板 ${etfLatest}`)
   return parts.join('，') + '。'
 }

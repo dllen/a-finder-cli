@@ -17,16 +17,20 @@ const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 function renderTimeline(data, isFallback) {
   const host = $("briefing-timeline");
   if (!host) return;
+  const nodes = data.intraday_nodes || [];
+  // ETF 资金看板已下线（2026-12-06）⇒ 盘中节奏没有数据源。
+  // 三者都空时**整块不渲染**，而不是留一句「暂无盘中数据」占着版面。
+  const intra = isFallback ? data.intraday : null;
+  if (!nodes.length && !intra) { host.innerHTML = ""; return; }
+
   const intraDate = data.intraday_date || data.date || "";
   const dateNote = intraDate && intraDate !== (data.date || "") ? "（数据截至 " + intraDate + "）" : "";
   let html = '<h2 class="briefing-timeline__title">当日盘中节奏' + dateNote + '</h2>';
-  const nodes = data.intraday_nodes || [];
   if (nodes.length) {
     for (const node of nodes) {
       html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">${node.time || ""}</time><p class="tl-text">${node.text || ""}</p></div>`;
     }
-  } else if (isFallback && data.intraday) {
-    const intra = data.intraday;
+  } else if (intra) {
     const peak = intra.peak_minute || {};
     const hourly = intra.hourly_flow || [];
     if (hourly.length) {
@@ -37,8 +41,6 @@ function renderTimeline(data, isFallback) {
       html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">${peak.time}</time><p class="tl-text tl-text--fallback">全天峰值 <span class="tl-data">${fmt(peak.amount_yi)} 亿/分钟</span></p></div>`;
     }
     html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">15:00</time><p class="tl-text tl-text--fallback">收盘，全日成交 <span class="tl-data">${fmt(intra.total_amount_yi)} 亿</span>，净${intra.total_netflow_yi >= 0 ? "申购" : "赎回"} <span class="tl-data">${fmt(Math.abs(intra.total_netflow_yi))} 亿</span></p></div>`;
-  } else {
-    html += '<p class="briefing-empty">暂无盘中数据</p>';
   }
   host.innerHTML = html;
 }
