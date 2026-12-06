@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from candidate_rules import DEFAULT_STRATEGY_RATIOS
+from db_repository import open_db, upsert_pick_outcomes
 from evolution.allocator import Challenger, KellyGate, next_config
 from evolution.attribution import StrategyStats
 from kelly import KellyConfig, kelly_params
@@ -121,3 +122,84 @@ class TestKellyGate:
         """降权系数来自 config.KELLY_UNSTABLE_PENALTY（默认 0.5）。"""
         import config
         assert config.KELLY_UNSTABLE_PENALTY == 0.5
+
+class TestRunEvolveWiresKellyGate:
+    def test_run_evolve_passes_kelly_gate(self, monkeypatch, tmp_path):
+        """run_evolve 必须把凯利门禁传给 next_config。"""
+        from evolution import service
+
+        captured = {}
+        real_next = service.next_config
+
+        def spy(stats, ratios, active, universe, **kw):
+            captured.update(kw)
+            return real_next(stats, ratios, active, universe, **kw)
+
+        monkeypatch.setattr(service, "next_config", spy)
+        monkeypatch.setattr(service.labeling, "replay_rows", lambda *a, **k: [])
+        monkeypatch.setattr(service.labeling, "live_rows", lambda *a, **k: [])
+
+        db = str(tmp_path / "evo.db")
+        conn = open_db(db)
+        try:
+            rows = (_rows("STABLE", 1, 200) + _rows("STABLE", 1, 200, start_day=1000)
+                    + _rows("UNSTABLE", 1, 200)
+                    + _rows("UNSTABLE", -1, 200, start_day=1000))
+            upsert_pick_outcomes(conn, rows)
+            conn.commit()
+        finally:
+            conn.close()
+
+        monkeypatch.setattr(
+            service.champion, "ensure_champion",
+            lambda *a, **k: {"version": 1, "active": ["STABLE", "UNSTABLE"],
+                             "ratios": {"STABLE": 0.1, "UNSTABLE": 0.1},
+                             "created_at": "2026-01-01", "metrics": {}},
+        )
+        monkeypatch.setattr(service.champion, "should_rollback", lambda *a, **k: False)
+        monkeypatch.setattr(service, "STRATEGIES",
+                            {"STABLE": None, "UNSTABLE": None})
+
+        service.run_evolve(db, dry_run=True)
+        assert "kelly_gate" in captured, "run_evolve 没有把 kelly_gate 传给 next_config"
+        gate = captured["kelly_gate"]
+        assert gate["STABLE"].stable is True
+        assert gate["UNSTABLE"].stable is False
+
+    def test_run_evolve_survives_kelly_failure(self, monkeypatch, tmp_path):
+        """凯利计算抛异常时 evolve 必须照常跑完（降级为空门禁）。"""
+        from evolution import service
+
+        captured = {}
+
+        def spy(stats, ratios, active, universe, **kw):
+            captured.update(kw)
+            return service.NoChange("stub")
+
+        monkeypatch.setattr(service, "next_config", spy)
+        monkeypatch.setattr(service.labeling, "replay_rows", lambda *a, **k: [])
+        monkeypatch.setattr(service.labeling, "live_rows", lambda *a, **k: [])
+
+        db = str(tmp_path / "evo.db")
+        conn = open_db(db)
+        try:
+            upsert_pick_outcomes(conn, _rows("A", 1, 60))
+            conn.commit()
+        finally:
+            conn.close()
+
+        monkeypatch.setattr(
+            service.champion, "ensure_champion",
+            lambda *a, **k: {"version": 1, "active": ["A"], "ratios": {"A": 0.1},
+                             "created_at": "2026-01-01", "metrics": {}},
+        )
+        monkeypatch.setattr(service.champion, "should_rollback", lambda *a, **k: False)
+        monkeypatch.setattr(service, "STRATEGIES", {"A": None})
+
+        import kelly
+        monkeypatch.setattr(kelly, "kelly_params",
+                            lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+
+        report = service.run_evolve(db, dry_run=True)   # 不得抛异常
+        assert report is not None
+        assert captured.get("kelly_gate") == {}

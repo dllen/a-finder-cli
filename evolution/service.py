@@ -11,6 +11,22 @@ from strategies import STRATEGIES
 GATE_WINDOW_DAYS = 60  # 门禁滚动评估窗口（交易日数）
 
 
+def _build_kelly_gate(rows: List[Dict]) -> Dict[str, "KellyGate"]:
+    """从 pick_outcomes 样本构造凯利稳定性门禁信息。
+
+    任何异常都降级为空字典（门禁不生效），**不得让 evolve 整体失败** ——
+    凯利是观测指标，不是流水线的必要条件（见规格 §6 降级原则）。
+    """
+    try:
+        from evolution.allocator import KellyGate
+        from kelly import KellyConfig, kelly_params
+        kp = kelly_params(rows, KellyConfig())
+        return {name: KellyGate(stable=p.stable, enough_samples=p.enough_samples)
+                for name, p in kp.items()}
+    except Exception:
+        return {}
+
+
 def _pct(x: Optional[float]) -> str:
     return "-" if x is None else f"{x * 100:.2f}%"
 
@@ -68,8 +84,10 @@ def run_evolve(db_path: str, top: int = 20, backfill_days: int = 250,
         stats = attribution.attribute(pool + live)
         say(85, "归因完成")
 
-        # 4. 分配
-        proposal = next_config(stats, champ["ratios"], list(champ["active"]), list(STRATEGIES))
+        # 4. 分配（凯利稳定性门禁：不稳定策略降权、样本不足归零但保留在 active）
+        kelly_gate = _build_kelly_gate(pool + live)
+        proposal = next_config(stats, champ["ratios"], list(champ["active"]),
+                               list(STRATEGIES), kelly_gate=kelly_gate)
 
         # 5. 门禁
         if isinstance(proposal, NoChange):
@@ -103,6 +121,7 @@ def run_evolve(db_path: str, top: int = 20, backfill_days: int = 250,
                         metrics=metrics, reason=reason)
             say(100, f"拒绝：{reason}")
         report.update({
+            "kelly_gate": {k: vars(v) for k, v in (kelly_gate or {}).items()},
             "decision": "promoted" if promote else "rejected",
             "reason": reason,
             "champion_metrics": champ_m,
