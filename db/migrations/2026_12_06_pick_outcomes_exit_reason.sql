@@ -1,0 +1,21 @@
+-- db/migrations/2026_12_06_pick_outcomes_exit_reason.sql
+-- pick_outcomes 增加「出场类型」列（target / stop / time）。
+--
+-- 为什么需要：广义凯里公式要求二元结局框架，而标注里 time 出场
+-- （10 日未触发止盈止损，按收盘价出场）占已判定样本的 62%（10,450/16,803），
+-- 且是**赢家集中地**（胜率 54.2%）。它必须计入样本，不能被丢弃。
+--
+-- 有了这一列，出场类型是**记录事实**而不是**推断结果** —— 不必再靠
+-- 「exit_price 与 stop/target 的浮点比较」反推（差 1e-12 就可能误判）。
+--
+-- 注意：
+-- 1. 本表由 db/migrations/2026_08_27_strategy_evolution.sql 的
+--    CREATE TABLE IF NOT EXISTS 建立，**不在 db_schema.py 里**。
+--    迁移按文件名字典序执行，所以全新库同样会先建表、再加这一列。
+-- 2. SQLite 的 ALTER TABLE ... ADD COLUMN 不支持 IF NOT EXISTS，
+--    重复执行会报 "duplicate column name"；迁移执行器
+--    db_repository._run_migrations 已对该错误做幂等处理（视为已应用并记账），
+--    所以本文件可以安全重跑。
+-- 3. 列可空：历史行没有它，kelly.py 的归类只看 outcome_pct 符号，
+--    不依赖这一列（它是审计/扩展用，不是计算必需）。
+ALTER TABLE pick_outcomes ADD COLUMN exit_reason TEXT;

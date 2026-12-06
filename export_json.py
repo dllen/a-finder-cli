@@ -179,11 +179,35 @@ def _export_stats(conn, data_dir: Path) -> None:
 
     rows = fetch_pick_outcomes(conn, judged_only=True)
     s = attribute(rows)
-    strategies = [
-        {"strategy": k, "n": v.n, "win_rate": round(v.win_rate * 100, 1),
-         "expectancy": round(v.expectancy * 100, 2)}
-        for k, v in s.items()
-    ]
+
+    # 凯利参数（p/b/l/E/f*/稳定性/建议止损）。任何异常都降级为「无凯利信息」，
+    # 绝不能阻断导出 —— 见规格 §6 降级原则。
+    from kelly import KellyConfig, kelly_params
+    cfg = KellyConfig()
+    try:
+        kp = kelly_params(rows, cfg)
+    except Exception:
+        kp = {}
+
+    strategies = []
+    for k, v in s.items():
+        item = {"strategy": k, "n": v.n, "win_rate": round(v.win_rate * 100, 1),
+                "expectancy": round(v.expectancy * 100, 2)}
+        p = kp.get(k)
+        if p is not None:
+            # b/l/implied_stop 用百分比，与 win_rate/expectancy 单位一致
+            item["kelly"] = {
+                "p": round(p.p, 6),
+                "b": round(p.b * 100, 2),
+                "l": round(p.l * 100, 2),
+                "f_star": round(p.f_star, 4),
+                "f_star_adj": round(p.f_star_adj, 4),
+                "implied_stop": (round(p.implied_stop * 100, 2)
+                                 if p.implied_stop is not None else None),
+                "stable": p.stable,
+                "enough_samples": p.enough_samples,
+            }
+        strategies.append(item)
     strategies.sort(key=lambda x: (-x["n"], x["strategy"]))
 
     monthly: dict = {}
@@ -203,7 +227,14 @@ def _export_stats(conn, data_dir: Path) -> None:
         for m, b in sorted(monthly.items())
     ]
     json.dump(
-        {"strategies": strategies, "monthly": monthly_list},
+        {"strategies": strategies, "monthly": monthly_list,
+         "kelly_meta": {
+             "min_samples": cfg.min_samples,
+             "conservative": cfg.conservative,
+             "sample_total": len(rows),
+             "note": "凯利参数为近似口径：含 10 日到期出场，按盈亏归类；"
+                     "f* 对参数敏感，仅作横向比较参考，不用于决定实际仓位",
+         }},
         (data_dir / "stats.json").open("w"),
         ensure_ascii=False, default=str,
     )
