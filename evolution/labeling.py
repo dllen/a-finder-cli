@@ -60,7 +60,13 @@ def load_series_map(conn, min_days: int = MIN_HISTORY, max_days: int = MAX_HISTO
 
 def judge(entry: float, stop: float, target: float, series: _Series, idx: int,
           max_hold: int = MAX_HOLD) -> Optional[Dict]:
-    """从 idx 日起向前找止盈/止损；数据不足 max_hold 日返回 None（未判定）。"""
+    """从 idx 日起向前找止盈/止损；数据不足 max_hold 日返回 None（未判定）。
+
+    返回 dict 含 exit_reason ∈ {target, stop, time}，记录出场类型事实。
+    ⚠️ 凯利计算**不**按 exit_reason 归类（只看 outcome_pct 符号）——
+    time 出场占已判定样本 62% 且是赢家集中地，丢弃它会引入选择偏差。
+    见 docs/superpowers/specs/2026-12-06-generalized-kelly-formula-design.md §1.2。
+    """
     if entry <= 0 or stop >= entry:
         return None
     end = idx + max_hold
@@ -69,12 +75,15 @@ def judge(entry: float, stop: float, target: float, series: _Series, idx: int,
     for j in range(idx + 1, end + 1):
         if series.lows[j] <= stop:
             return {"exit_date": series.dates[j], "exit_price": stop,
-                    "outcome_pct": round(stop / entry - 1, 6)}
+                    "outcome_pct": round(stop / entry - 1, 6),
+                    "exit_reason": "stop"}
         if series.closes[j] >= target:
             return {"exit_date": series.dates[j], "exit_price": target,
-                    "outcome_pct": round(target / entry - 1, 6)}
+                    "outcome_pct": round(target / entry - 1, 6),
+                    "exit_reason": "target"}
     return {"exit_date": series.dates[end], "exit_price": series.closes[end],
-            "outcome_pct": round(series.closes[end] / entry - 1, 6)}
+            "outcome_pct": round(series.closes[end] / entry - 1, 6),
+            "exit_reason": "time"}
 
 
 def _row(date: str, source: str, code: str, name: str, strategy: str, kind: str,
@@ -89,6 +98,7 @@ def _row(date: str, source: str, code: str, name: str, strategy: str, kind: str,
         "exit_price": round(judged["exit_price"], 4) if judged else None,
         "outcome_pct": judged["outcome_pct"] if judged else None,
         "win": (1 if judged["outcome_pct"] > 0 else 0) if judged else None,
+        "exit_reason": judged.get("exit_reason") if judged else None,
         "labeled_at": now,
     }
 

@@ -1354,13 +1354,17 @@ def get_holdings_detail(conn: sqlite3.Connection) -> Dict:
 def upsert_pick_outcomes(conn: sqlite3.Connection, rows: List[Dict]) -> int:
     if not rows:
         return 0
+    # 兜底：调用方漏传 exit_reason 时补 None（该列可空，见迁移
+    # db/migrations/2026_12_06_pick_outcomes_exit_reason.sql）。
+    for r in rows:
+        r.setdefault("exit_reason", None)
     conn.executemany(
         """
         INSERT OR REPLACE INTO pick_outcomes
         (date, source, code, strategy, name, kind, score, buy, stop, target,
-         exit_date, exit_price, outcome_pct, win, labeled_at)
+         exit_date, exit_price, outcome_pct, win, exit_reason, labeled_at)
         VALUES (:date, :source, :code, :strategy, :name, :kind, :score, :buy, :stop, :target,
-                :exit_date, :exit_price, :outcome_pct, :win, :labeled_at)
+                :exit_date, :exit_price, :outcome_pct, :win, :exit_reason, :labeled_at)
         """,
         rows,
     )
