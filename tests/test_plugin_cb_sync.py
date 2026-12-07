@@ -507,3 +507,31 @@ process.stdout.write(JSON.stringify({
     assert got["withNew"] is True, "新字段合法时被拒"
     assert got["badSummary"] is False, "market_summary 类型错误时应拒绝"
     assert got["badTrack"] is False, "track_record 类型错误时应拒绝"
+
+
+def test_briefing_prompt_requires_evidence_language(project):
+    """prompt 必须要求「证据质量」措辞，并禁止两种误用（spec §7）。"""
+    source = """
+const mod = await import("__BRIEFING_JS__")
+const input = { date: "2026-12-07", is_trading_day: true,
+  picks_insight: { total: 20, beat_market_pct: 94.1,
+    strategy_mix: [{ strategy: "回调买入", count: 7, hist_n: 3541,
+      hist_win_rate: 44.3, expectancy_pct: 0.21, stable: false,
+      enough_samples: true, implied_stop_pct: 4.8 }] } }
+const prompt = mod.buildBriefingPrompt(input, "/path/to/project")
+process.stdout.write(JSON.stringify({
+  hasExpectancy: prompt.includes("expectancy_pct"),
+  hasStable: prompt.includes("stable"),
+  hasStop: prompt.includes("implied_stop_pct"),
+  forbidsPosition: prompt.includes("仓位建议"),
+  forbidsFStar: prompt.includes("f*"),
+  requiresSampleCaveat: prompt.includes("样本量不足"),
+}))
+""".replace("__BRIEFING_JS__", BRIEFING_JS.as_uri())
+    got = _run_node(source, project)
+    assert got["hasExpectancy"] is True, "prompt 未提及 expectancy_pct"
+    assert got["hasStable"] is True, "prompt 未提及 stable"
+    assert got["hasStop"] is True, "prompt 未提及 implied_stop_pct"
+    assert got["forbidsPosition"] is True, "prompt 未禁止把期望换算成仓位建议"
+    assert got["forbidsFStar"] is True, "prompt 未禁止编造 f*"
+    assert got["requiresSampleCaveat"] is True, "prompt 未要求提样本量不足"
