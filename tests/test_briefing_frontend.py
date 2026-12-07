@@ -62,3 +62,56 @@ class TestRetiredClasses:
             [node, "--check", str(ROOT / "static" / "js" / "briefing.js")],
             capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
+
+class TestBriefingRendering:
+    """渲染层：市场概况 / 选股解读 / picks_highlight 断链（§5.2）。"""
+
+    def _js_source(self):
+        return (ROOT / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+
+    def test_render_functions_exist(self):
+        """briefing.js 必须有 renderOverview 与 renderInsight。"""
+        js = self._js_source()
+        assert "function renderOverview(" in js, "缺 renderOverview"
+        assert "function renderInsight(" in js, "缺 renderInsight"
+
+    def test_overview_and_insight_containers_in_template(self):
+        """模板里要有两个新容器。"""
+        html = (ROOT / "templates" / "briefing.html").read_text(encoding="utf-8")
+        assert 'id="briefing-overview"' in html, "缺 #briefing-overview 容器"
+        assert 'id="briefing-insight"' in html, "缺 #briefing-insight 容器"
+
+    def test_picks_highlight_is_actually_rendered(self):
+        """picks_highlight 的断链必须修好（原来产出即丢弃）。"""
+        js = self._js_source()
+        assert "picks_highlight" in js, "前端从不读 picks_highlight（断链）"
+        assert "pick-card" in js, "picks_highlight 没有用 .pick-card 渲染"
+
+    def test_breadth_bar_colors_follow_bucket_sign(self):
+        """宽度条按档位中点判色 —— 不能靠标签里的字符位置。
+
+        「<=+3%」这类标签的 '-' 不在开头，靠 indexOf 会把最大的一档画成灰色。
+        """
+        js = self._js_source()
+        assert "function bucketMid(" in js, "缺 bucketMid（靠标签字符判色不可靠）"
+        assert 'briefing-bar__seg--down' in js or "breadth-bar__seg--down" in js
+        # 渲染时必须走 bucketMid
+        assert "bucketMid(d.label)" in js, "渲染宽度条时没有用 bucketMid"
+
+    def test_escapes_llm_output(self):
+        """LLM 产出的 text/reason 不可信，必须转义后再插入 DOM。"""
+        js = self._js_source()
+        assert "function escapeHtml(" in js, "缺 escapeHtml"
+        # renderOverview / renderInsight 里必须用上
+        for fn in ("renderOverview", "renderInsight"):
+            start = js.index("function " + fn + "(")
+            body = js[start:start + 4000]
+            assert "escapeHtml(" in body, fn + " 未对 LLM 产出做转义"
+
+    def test_empty_data_hides_the_block(self):
+        """数据为空时整块不渲染（不占版面）。"""
+        js = self._js_source()
+        for fn in ("renderOverview", "renderInsight"):
+            start = js.index("function " + fn + "(")
+            body = js[start:start + 4000]
+            assert 'innerHTML = ""; return' in body, fn + " 未处理空数据"

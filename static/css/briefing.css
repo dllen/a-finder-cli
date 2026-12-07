@@ -190,6 +190,92 @@
   border-top: 1px solid var(--color-rule);
 }
 
+/* ---- 市场概况 / 选股解读（§5.2）---- */
+.briefing-narrative {
+  margin: 0 0 var(--space-md);
+  font-size: var(--text-sm);
+  color: var(--color-ink-2);
+  line-height: 1.7;
+  max-width: 65ch;
+}
+.briefing-fact {
+  margin: var(--space-sm) 0 0;
+  font-size: var(--text-sm);
+  color: var(--color-muted);
+}
+.briefing-data {
+  color: var(--color-ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 宽度条：红涨绿跌，与 A 股口径一致 */
+.breadth-bar {
+  display: flex;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--color-paper-3);
+  margin-bottom: var(--space-xs);
+}
+.breadth-bar__seg--up { background: var(--color-up); }
+.breadth-bar__seg--down { background: var(--color-down); }
+.breadth-bar__seg--flat { background: var(--color-muted); }
+.breadth-legend {
+  display: flex;
+  gap: var(--space-md);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 涨跌分档 */
+.briefing-dist {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+  gap: var(--space-xs);
+  margin-top: var(--space-md);
+}
+.briefing-dist__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  padding: var(--space-2xs) var(--space-xs);
+  background: var(--color-paper-2);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+}
+.briefing-dist__label {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+.briefing-dist__count {
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink);
+}
+
+/* 指标条 */
+.briefing-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--space-md);
+  margin-top: var(--space-md);
+}
+.briefing-metric {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+}
+.briefing-metric__label {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+.briefing-metric__value {
+  font-size: var(--text-lg);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- 空态 ---- */
 .briefing-empty {
   padding: var(--space-xl);

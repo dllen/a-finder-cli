@@ -14,6 +14,156 @@ function pctClass(v) { return v > 0 ? "briefing-up" : v < 0 ? "briefing-down" : 
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
+/* 涨跌档位标签 -> 该档中点符号（正=涨，负=跌，0=平）。
+   直接由 label 的文本推不出可靠的正负（">=+3%" / "<=-3%" / "0~+1%"）， */
+function bucketMid(label) {
+  const l = String(label || "");
+  if (l.indexOf("+3%") >= 0) return 1;
+  if (l.indexOf("+1") >= 0) return 1;
+  if (l.indexOf("-3%") >= 0) return -1;
+  if (l.indexOf("-1") >= 0) return -1;
+  if (l.indexOf("0~") >= 0) return 1;   // 0~+1% 属于上涨侧
+  return 0;
+}
+
+/* ---- 市场概况（§5.2 ①）---- */
+function renderOverview(data) {
+  const host = $("briefing-overview");
+  if (!host) return;
+  const ov = data.market_overview || {};
+  const summary = data.market_summary || "";
+  // 数据为空 ⇒ 整块不渲染（沿用 ETF 下线时定的「不占版面」原则）
+  if (!ov.trade_date && !summary) { host.innerHTML = ""; return; }
+
+  const dist = ov.distribution || [];
+  const total = dist.reduce((a, d) => a + (d.count || 0), 0);
+  let html = '<h2 class="briefing-section__title">市场概况</h2>';
+
+  if (summary) {
+    html += '<p class="briefing-narrative">' + escapeHtml(summary) + '</p>';
+  }
+
+  if (total > 0) {
+    html += '<div class="breadth-bar" role="img" aria-label="涨跌家数分布">';
+    for (const d of dist) {
+      if (!d.count) continue;
+      // 按档位的中点判色，不要靠标签里的字符位置 ——
+      // "<=-3%" 的 "-" 不在开头，">=+3%" 也不是涨。
+      const mid = bucketMid(d.label);
+      const cls = mid > 0 ? "breadth-bar__seg--up"
+                : mid < 0 ? "breadth-bar__seg--down"
+                : "breadth-bar__seg--flat";
+      const w = (d.count / total * 100).toFixed(2);
+      html += '<span class="breadth-bar__seg ' + cls + '" style="width:' + w + '%" title="' +
+              escapeHtml(d.label + " " + d.count + " 家") + '"></span>';
+    }
+    html += "</div>";
+    html += '<div class="breadth-legend">';
+    html += '<span class="breadth-legend__item briefing-up">涨 ' + fmt(ov.advancing, 0) + "</span>";
+    html += '<span class="breadth-legend__item briefing-flat">平 ' + fmt(ov.unchanged, 0) + "</span>";
+    html += '<span class="breadth-legend__item briefing-down">跌 ' + fmt(ov.declining, 0) + "</span>";
+    html += "</div>";
+  }
+
+  // 分布分档
+  if (dist.length) {
+    html += '<div class="briefing-dist">';
+    for (const d of dist) {
+      html += '<div class="briefing-dist__item">';
+      html += '<span class="briefing-dist__label">' + escapeHtml(d.label) + "</span>";
+      html += '<span class="briefing-dist__count">' + fmt(d.count, 0) + "</span>";
+      html += "</div>";
+    }
+    html += "</div>";
+  }
+
+  // 量能分位
+  if (ov.volume_ratio_20d != null) {
+    const r = Number(ov.volume_ratio_20d);
+    const word = r > 1.1 ? "放量" : r < 0.9 ? "缩量" : "量能持平";
+    html += '<p class="briefing-fact">成交额较近 20 个交易日均量 <span class="briefing-data">' +
+            word + "（" + fmt(r * 100, 0) + "%）</span></p>";
+  }
+
+  host.innerHTML = html;
+}
+
+/* ---- 选股解读（§5.2 ②）---- */
+function renderInsight(data) {
+  const host = $("briefing-insight");
+  if (!host) return;
+  const pi = data.picks_insight || {};
+  const commentary = data.picks_commentary || "";
+  const highlights = data.picks_highlight || [];
+  if (!pi.total && !commentary && !highlights.length) { host.innerHTML = ""; return; }
+
+  let html = "";
+  if (commentary) {
+    html += '<h2 class="briefing-section__title">选股解读</h2>';
+    html += '<p class="briefing-narrative">' + escapeHtml(commentary) + "</p>";
+  }
+
+  // 指标条：相对表现是简报的核心
+  const metrics = [];
+  if (pi.beat_market_pct != null) {
+    metrics.push({ label: "跑赢大盘", value: fmt(pi.beat_market_pct, 0) + "%",
+                   cls: pi.beat_market_pct >= 50 ? "briefing-up" : "briefing-down" });
+  }
+  if (pi.avg_day_pct_vs_market != null) {
+    const v = Number(pi.avg_day_pct_vs_market);
+    metrics.push({ label: "超额收益", value: signed(v, 2) + "%",
+                   cls: v >= 0 ? "briefing-up" : "briefing-down" });
+  }
+  if (pi.positive_pct != null) {
+    metrics.push({ label: "当日上涨", value: fmt(pi.positive_pct, 0) + "%", cls: "briefing-up" });
+  }
+  if (pi.priced != null && pi.total != null) {
+    const extra = pi.unpriced ? "（" + fmt(pi.unpriced, 0) + " 只停牌无当日行情）" : "";
+    metrics.push({ label: "有效样本", value: fmt(pi.priced, 0) + " / " + fmt(pi.total, 0) + extra,
+                   cls: "briefing-flat" });
+  }
+  if (metrics.length) {
+    html += '<div class="briefing-metrics">';
+    for (const m of metrics) {
+      html += '<div class="briefing-metric">';
+      html += '<span class="briefing-metric__label">' + escapeHtml(m.label) + "</span>";
+      html += '<span class="briefing-metric__value ' + m.cls + '">' + escapeHtml(m.value) + "</span>";
+      html += "</div>";
+    }
+    html += "</div>";
+  }
+
+  // 今日亮点（启用早已写好但从未使用的 .pick-card 样式）
+  if (highlights.length) {
+    html += '<h2 class="briefing-section__title">今日亮点</h2>';
+    html += '<div class="briefing-picks"><div class="pick-cards">';
+    for (const p of highlights) {
+      const pct = p.day_pct;
+      const pctText = pct == null ? "无" : signed(pct, 2) + "%";
+      const pctCls = pct == null ? "briefing-flat" : pct > 0 ? "briefing-up" : "briefing-down";
+      html += '<div class="pick-card">';
+      html += '<div class="pick-card__name">' + escapeHtml(p.name || "") + "</div>";
+      html += '<div class="pick-card__code">' + escapeHtml(p.code || "") +
+              (p.strategy ? " · " + escapeHtml(p.strategy) : "") + "</div>";
+      html += '<div class="pick-card__pct ' + pctCls + '">' + escapeHtml(pctText) + "</div>";
+      if (p.reason) {
+        html += '<div class="pick-card__strategy">' + escapeHtml(p.reason) + "</div>";
+      }
+      html += "</div>";
+    }
+    html += "</div></div>";
+  }
+
+  host.innerHTML = html;
+}
+
+/* HTML 转义 —— LLM 产出的 text/reason 不可信，必须转义后再插入 */
+function escapeHtml(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 function renderTimeline(data, isFallback) {
   const host = $("briefing-timeline");
   if (!host) return;
@@ -155,6 +305,8 @@ async function loadBriefing(date) {
       verEl.textContent = isFallback ? "数据版" : "LLM 叙事版";
       verEl.className = "briefing-chip" + (isFallback ? "" : " briefing-chip--ok");
     }
+    renderOverview(data);
+    renderInsight(data);
     renderTimeline(data, isFallback);
     renderEvents(data);
     renderStockAdvice(data);
@@ -179,6 +331,8 @@ async function init() {
         if (dateEl) dateEl.textContent = input.date;
         const verEl = $("briefingVersion");
         if (verEl) { verEl.textContent = "数据版"; verEl.className = "briefing-chip"; }
+        renderOverview(input);
+        renderInsight(input);
         renderTimeline(input, true);
         renderEvents(input);
         renderStockAdvice(input);
