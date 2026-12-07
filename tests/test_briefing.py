@@ -487,3 +487,113 @@ class TestBriefingInputWiring:
         assert result["market_overview"] == {}
         assert result["picks_insight"] == {}
         assert result["track_record"] == {}
+
+
+class TestStrategyEvidence:
+    """策略证据层：strategy_mix 接凯利（spec §5 数据契约）。"""
+
+    def _make_conn(self, tmp_path, outcomes):
+        """只建 pick_outcomes（_strategy_mix 不需要 prices）。
+
+        outcomes: [(code, strategy, outcome_pct, win)]
+        """
+        import sqlite3
+        conn = sqlite3.connect(tmp_path / "e.db")
+        conn.execute(
+            "CREATE TABLE pick_outcomes (date TEXT, source TEXT, code TEXT, "
+            "strategy TEXT, name TEXT, kind TEXT, score REAL, buy REAL, stop REAL, "
+            "target REAL, exit_date TEXT, exit_price REAL, outcome_pct REAL, "
+            "win INT, labeled_at TEXT, exit_reason TEXT)")
+        for code, st, pct, win in outcomes:
+            conn.execute(
+                "INSERT INTO pick_outcomes (date,source,code,strategy,name,kind,"
+                "score,buy,stop,target,exit_date,exit_price,outcome_pct,win,"
+                "labeled_at,exit_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("2026-12-04", "live", code, st, "X", "买入信号", 50.0, 10.0, 9.0,
+                 12.0, "2026-12-04", 10.5, pct, win, "2026-12-04", "time"))
+        conn.commit()
+        return conn
+
+    @staticmethod
+    def _rows(*items):
+        """与 extract_picks_insight 传给 _strategy_mix 的形状一致：
+        (code, name, strategy, score)。"""
+        return [(c, "名", st, 80.0) for c, st in items]
+
+    def test_fields_complete_and_no_f_star(self, tmp_path):
+        """9 个字段齐全；**f_star 绝不能出现**（spec §4.1）。"""
+        import json
+        mod = _load_script()
+        conn = self._make_conn(
+            tmp_path,
+            [("A", "回调买入", 0.05, 1)] * 60 + [("A", "回调买入", -0.03, 0)] * 40)
+        out = mod._strategy_mix(conn, self._rows(("A", "回调买入")))
+        assert len(out) == 1
+        item = out[0]
+        for key in ("strategy", "count", "avg_score", "hist_n", "hist_win_rate",
+                    "expectancy_pct", "stable", "enough_samples", "implied_stop_pct"):
+            assert key in item, "缺字段 " + key
+        blob = json.dumps(item, ensure_ascii=False)
+        assert "f_star" not in blob, "f* 不许进 payload（会被 LLM 复述 / 被误读成满仓）"
+
+    def test_implied_stop_none_means_negative_expectancy(self, tmp_path):
+        """负期望 ⇒ implied_stop_pct 为 None，即使样本充足。"""
+        mod = _load_script()
+        # 200 条：60 赢 +3%，140 输 -5% ⇒ E = -2.60%
+        conn = self._make_conn(
+            tmp_path,
+            [("A", "回调买入", 0.03, 1)] * 60 + [("A", "回调买入", -0.05, 0)] * 140)
+        item = mod._strategy_mix(conn, self._rows(("A", "回调买入")))[0]
+        assert item["hist_n"] == 200
+        assert item["enough_samples"] is True
+        assert item["expectancy_pct"] < 0
+        assert item["implied_stop_pct"] is None
+
+    def test_two_gates_are_independent(self, tmp_path):
+        """n=35：胜率能给（>=30），但期望不可信（<150）。两门槛不能合并。"""
+        mod = _load_script()
+        # 35 条：20 赢 +5%，15 输 -3% ⇒ E = +1.57%
+        conn = self._make_conn(
+            tmp_path,
+            [("B", "动量突破", 0.05, 1)] * 20 + [("B", "动量突破", -0.03, 0)] * 15)
+        item = mod._strategy_mix(conn, self._rows(("B", "动量突破")))[0]
+        assert item["hist_n"] == 35
+        assert item["hist_win_rate"] == 57.1, "n>=30 时胜率必须给"
+        assert item["enough_samples"] is False, "n<150 时 enough_samples 必须 False"
+        assert item["expectancy_pct"] > 0
+        assert item["implied_stop_pct"] is not None, "正期望必须给建议止损"
+
+    def test_degrades_when_kelly_raises(self, tmp_path, monkeypatch):
+        """凯利炸了不许带崩简报 —— 仍返回旧字段。"""
+        mod = _load_script()
+        conn = self._make_conn(tmp_path, [("A", "回调买入", 0.05, 1)] * 40)
+
+        def boom(*a, **k):
+            raise RuntimeError("kelly exploded")
+
+        monkeypatch.setattr(mod.kelly, "kelly_params", boom)
+        item = mod._strategy_mix(conn, self._rows(("A", "回调买入")))[0]
+        assert item["strategy"] == "回调买入"
+        assert item["count"] == 1
+        assert item["hist_n"] == 0
+        assert item["hist_win_rate"] is None
+        assert item["expectancy_pct"] is None
+        assert item["stable"] is False
+        assert item["enough_samples"] is False
+        assert item["implied_stop_pct"] is None
+
+    def test_no_nan_in_json(self, tmp_path):
+        """所有数值必须是有限值（spec §5.4）。
+
+        json.dumps(allow_nan=False) 遇到 NaN/Infinity 会抛 ValueError，
+        所以这条同时锁住了「payload 能安全序列化」。
+        """
+        import json
+        mod = _load_script()
+        # 全是赢家（l=0）这种退化形态最容易出 NaN
+        conn = self._make_conn(tmp_path, [("A", "回调买入", 0.05, 1)] * 40)
+        item = mod._strategy_mix(conn, self._rows(("A", "回调买入")))[0]
+        # ⚠️ 先断言字段存在：否则「旧实现没有这些字段」会让 json.dumps 空跑一遍，
+        # 测试在实现前也是绿的（假红失效）。
+        assert "expectancy_pct" in item, "字段都没有，谈不上有限值"
+        json.dumps(item, allow_nan=False)  # 不抛异常即通过

@@ -25,7 +25,17 @@ import argparse
 import json
 import sqlite3
 import statistics
+import sys
 from pathlib import Path
+
+# ⚠️ 脚本方式运行（python3 scripts/xxx.py）时 sys.path[0] 是 scripts/，
+# 仓库根不在导入路径上 ⇒ 下面 import kelly 会 ModuleNotFoundError。
+# CI 正是这么调用的（CLAUDE.md「坑 D」）。本机 .venv 是 uv 建的、会把项目根
+# 塞进 sys.path，所以 pytest 全绿也测不出来 —— 必须显式兜底。
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import kelly  # noqa: E402  （必须在 sys.path 兜底之后）
+from db_repository import fetch_pick_outcomes  # noqa: E402
 
 #: 股票建议取「买入信号」榜前 N 只；转债建议取前 N 只。
 STOCK_TOP_N = 8
@@ -204,11 +214,33 @@ def extract_picks_insight(conn: sqlite3.Connection, date: str,
     }
 
 
-def _strategy_mix(conn: sqlite3.Connection, rows: list) -> list:
-    """今日各策略的入选只数 + 各策略历史胜率（交叉叙事）。
+def _kelly_params_safe(conn: sqlite3.Connection) -> dict:
+    """凯利参数（策略名 → KellyParams）；任何异常都降级为空 dict。
 
-    样本不足 HIST_MIN_SAMPLES 时 hist_win_rate 置 None（**不是 0**）——
-    0 会被 LLM 当成「这个策略很差」并写进叙事。
+    简报是**降级型产物**：凯利算不出来时宁可少一块信息，也不能让整份简报生成失败。
+    """
+    try:
+        rows = fetch_pick_outcomes(conn, judged_only=True)
+        return kelly.kelly_params(rows, kelly.KellyConfig())
+    except Exception:
+        return {}
+
+
+def _strategy_mix(conn: sqlite3.Connection, rows: list) -> list:
+    """今日各策略的入选只数 + 该策略的历史证据（凯利口径）。
+
+    ⚠️ 历史统计**以 kelly.kelly_params() 为唯一来源** —— 不要在这里另写 SQL 算胜率。
+    实测两者等价（hist_n == kelly.n 17/17 一致、hist_win_rate == round(p*100, 1)），
+    重复实现只会让两处数字悄悄漂移。
+
+    两个门槛**故意分开**，不能合并：
+      - HIST_MIN_SAMPLES(30)   → hist_win_rate 是否为 None
+      - KELLY_MIN_SAMPLES(150) → enough_samples
+    「胜率能给但期望不可信」是常见状态（实测 RSI超卖 n=83 就是这样）。
+
+    ⚠️ **不放 f_star / f_star_adj**：当前 b/l 只有 2.5%-10.5%，凯利给的理论仓位会到
+    1756%（RSI超卖），放进 payload 一定会被 LLM 复述、被读者误读成「满仓」。
+    见 docs/superpowers/specs/2026-12-07-briefing-kelly-evidence-design.md §4.1。
     """
     counts = {}
     for r in rows:
@@ -220,25 +252,24 @@ def _strategy_mix(conn: sqlite3.Connection, rows: list) -> list:
             item["score_sum"] += r[3]
             item["score_n"] += 1
 
-    try:
-        hist_rows = conn.execute(
-            "SELECT strategy, COUNT(*), SUM(win) FROM pick_outcomes "
-            "WHERE win IS NOT NULL GROUP BY strategy").fetchall()
-    except sqlite3.Error:
-        hist_rows = []
-    hist = {}
-    for st, n, w in hist_rows:
-        hist[st] = (n, round(100.0 * (w or 0) / n, 1) if n else None)
+    kelly_by_strategy = _kelly_params_safe(conn)
 
     out = []
     for st, item in counts.items():
-        n, wr = hist.get(st, (0, None))
+        kp = kelly_by_strategy.get(st)
         out.append({
             "strategy": st,
             "count": item["count"],
-            "avg_score": round(item["score_sum"] / item["score_n"], 1) if item["score_n"] else None,
-            "hist_win_rate": wr if n >= HIST_MIN_SAMPLES else None,
-            "hist_n": n,
+            "avg_score": (round(item["score_sum"] / item["score_n"], 1)
+                          if item["score_n"] else None),
+            "hist_n": kp.n if kp else 0,
+            "hist_win_rate": (round(kp.p * 100, 1)
+                              if kp and kp.n >= HIST_MIN_SAMPLES else None),
+            "expectancy_pct": round(kp.expectancy * 100, 2) if kp else None,
+            "stable": bool(kp.stable) if kp else False,
+            "enough_samples": bool(kp.enough_samples) if kp else False,
+            "implied_stop_pct": (round(kp.implied_stop * 100, 2)
+                                 if kp and kp.implied_stop is not None else None),
         })
     out.sort(key=lambda x: -x["count"])
     return out
