@@ -1928,22 +1928,36 @@ T6 日期筛选（独立，最后做）
 
 ## 附录 D: 已知问题（非本计划引入，已核实）
 
-### D.1 `tests/test_check_gaps.py::TestTodayIsTimeAware` 有 2 个用例失败
+### D.1 ~~`tests/test_check_gaps.py::TestTodayIsTimeAware` 有 2 个用例失败~~ → **已修（47a9f80）**
 
 ```
 FAILED tests/test_check_gaps.py::TestTodayIsTimeAware::test_before_close_today_not_expected
 FAILED tests/test_check_gaps.py::TestTodayIsTimeAware::test_boundary_1530
 ```
 
-**已核实是既有失败，不是本计划引入的** —— 在干净的 `HEAD`（`git stash -u` 后）上
-跑同样两个用例，报错完全相同。
+**已核实不是本计划引入的** —— 在干净的 `HEAD`（`git stash -u` 后）跑同样两个用例，
+报错完全相同。**2026-12-07 已单独修掉，全量 982 passed。**
 
-失败原因：测试用 `_weekday_day()` 找「今天」，但断言里期望
-`report["gaps"] == []`。当前库的行情最新日是 2026-12-04，而「今天」是 2026-12-07，
-于是 12-04 被算成缺口。属于**测试夹具与数据现状的耦合**，与简报无关。
-
-⚠️ 本计划的所有验收都以「**除这两个之外全绿**」为准。若实施时看到这两个失败，
-不要以为是自己改坏的。
+> ⚠️ **订正**：本节初版把原因写成「测试夹具与数据现状耦合（库最新日 12-04 vs 今天 12-07）」——
+> **那是错的**。该 class 用的是 `tmp_path` 临时库 fixture，**根本不读 `hs300.db`**。
+> 真正的根因在测试自己身上：
+>
+> ```python
+> day = _weekday_day()                              # 跟着真实「今天」走
+> _seed(conn, (day - timedelta(days=1)).isoformat(), ...)   # 把 day-1 当「上一交易日」
+> ```
+>
+> 「上一交易日 = day − 1」只在**周二~周五**成立。**周一跑时 day−1 是周日**（非交易日），
+> seed 的 300 只落在非交易日上 ⇒ `find_gaps` 的 `target = expected[-1:]` 是真正的
+> 上一交易日（周五）⇒ 查到 0 只 ⇒ 判缺口 ⇒ 期望 `[]` 的用例假红。
+> 而「收盘后**应该**有缺口」的用例因为本来就期望有缺口，一直假绿掩盖了这个问题。
+>
+> 修法两处都改：① 用固定交易日 `_TRADING_DAY = 2026-10-22` 代替「跟着真实今天走」；
+> ② 新增 `_prev_trading_day()` 用 `market_calendar.trading_days` 算**真**上一交易日。
+>
+> **关键教训**：光固定日期**防不住**这个 bug —— `_TRADING_DAY` 是周四，`day−1` 恰是周三
+> （交易日），把 helper 改回 `day−1` 那两个原用例仍然绿。必须靠**显式回归锁**
+> （`test_prev_trading_day_skips_weekend` 断言「周一 → 周五」）才能钉住语义。
 
 ### D.2 `track_record` 的命中率是负期望（真实数据）
 

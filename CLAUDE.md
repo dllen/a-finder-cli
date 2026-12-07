@@ -543,6 +543,15 @@ PDF/图片导出、推送通知、多语言、自定义模板、实时盘中更�
       （`DATA_READY_HOUR/MINUTE` + `_beijing_now()`）。
       **两头都要对**：收盘前排除（避免假缺口）、收盘后包含（否则当天永远补不进来）。
       测试：`tests/test_check_gaps.py::TestTodayIsTimeAware`（monkeypatch 固定时间）。
+      ⚠️ **写这类测试的两个坑（2026-12-07 都踩过）**：
+      ① 别用「真实今天 + `day - 1`」当「上一个交易日」—— 周一跑时 `day-1` 是**周日**
+      （非交易日）⇒ seed 的数据不被认作前一日 ⇒ 真的上一交易日（周五）被判缺口。
+      长假后同理。要用 `market_calendar.trading_days` 算**真**交易日。
+      ② 因此用例里的「今天」必须是**固定日期**（该类现用 `_TRADING_DAY = 2026-10-22`），
+      不能跟真实日历走 —— `_patch_now` 已把 `_beijing_now()` 整体替换，
+      `today` 没有理由跟着变。
+      **光固定日期防不住 ①**（周四的 `day-1` 恰是周三，照样绿），
+      必须另有显式回归锁 `test_prev_trading_day_skips_weekend` 钉住「周一 → 周五」。
     - **坑 C（隐性）：`TZ` 漏配**。GitHub runner 默认 **UTC**，
       `dt.date.today()` / `bash date +%F` 取的是**系统本地时区** ⇒
       北京 00:00~08:00 跑时「今天」会算成**前一天**。
