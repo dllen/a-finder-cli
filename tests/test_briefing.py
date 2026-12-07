@@ -259,3 +259,154 @@ class TestMarketOverview:
         ov = mod.extract_market_overview(conn_ro(db), "2026-12-04")
         assert ov["volume_ratio_20d"] is None
         assert ov["turnover_yi"] == 200.0
+
+class TestPicksInsight:
+    """选股相对表现（§3.1 picks_insight）与历史跟踪（§3.1 track_record）。"""
+
+    def _make_db(self, tmp_path, picks, prices, outcomes=()):
+        """picks: [(code,name,strategy,score,buy,kind)]
+        prices: [(code,trade_date,pct_change)]
+        outcomes: [(date,code,outcome_pct,win,exit_reason)]"""
+        import sqlite3
+        mod = _load_script()
+        db = tmp_path / "p.db"
+        conn = sqlite3.connect(db)
+        conn.execute(
+            "CREATE TABLE daily_picks (date TEXT, rank INT, kind TEXT, code TEXT, "
+            "name TEXT, strategy TEXT, buy REAL, stop REAL, target REAL, score REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE daily_prices (code TEXT, trade_date TEXT, close REAL, "
+            "volume REAL, amount REAL, pct_change REAL, adj_basis TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE pick_outcomes (date TEXT, source TEXT, code TEXT, "
+            "strategy TEXT, name TEXT, kind TEXT, score REAL, buy REAL, stop REAL, "
+            "target REAL, exit_date TEXT, exit_price REAL, outcome_pct REAL, "
+            "win INT, labeled_at TEXT, exit_reason TEXT)"
+        )
+        for code, name, st, score, buy, kind in picks:
+            conn.execute(
+                "INSERT INTO daily_picks VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("2026-12-04", 1, kind, code, name, st, buy, 9.0, 11.0, score))
+        for code, d, pct in prices:
+            conn.execute(
+                "INSERT INTO daily_prices VALUES (?,?,?,?,?,?,?)",
+                (code, d, 10.0, 100.0, 100.0, pct, "none"))
+        # outcome 的 strategy 用该 code 对应的 pick 策略（否则匹配不到历史样本）
+        strat_by_code = {p[0]: p[2] for p in picks}
+        for row in outcomes:
+            conn.execute(
+                "INSERT INTO pick_outcomes (date,source,code,strategy,name,kind,"
+                "score,buy,stop,target,exit_date,exit_price,outcome_pct,win,"
+                "labeled_at,exit_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (row[0], "live", row[1], strat_by_code.get(row[1], "回调买入"), "X",
+                 "买入信号", 50.0, 10.0, 9.0, 12.0, row[0], 10.5, row[2], row[3],
+                 row[0], row[4]))
+        conn.commit()
+        conn.close()
+        return mod, str(db)
+
+    def test_excludes_stale_picks_from_stats(self, tmp_path):
+        """停牌票（无当日行情）不计入 priced/beat_market/avg_day_pct。"""
+        mod, db = self._make_db(
+            tmp_path,
+            picks=[
+                ("A", "甲", "回调买入", 80.0, 10.0, "买入信号"),
+                ("B", "乙", "回调买入", 70.0, 10.0, "买入信号"),
+                ("C", "丙", "回调买入", 60.0, 10.0, "买入信号"),  # 停牌
+            ],
+            prices=[
+                ("A", "2026-12-04", 2.0),
+                ("B", "2026-12-04", -1.0),
+                # C 没有当日行情 ⇒ 停牌
+            ],
+        )
+        pi = mod.extract_picks_insight(conn_ro(db), "2026-12-04", market_avg_pct=0.0)
+        assert pi["total"] == 3
+        assert pi["priced"] == 2
+        assert pi["unpriced"] == 1
+        # A(+2) 跑赢 0，B(-1) 没跑赢 ⇒ 1 只
+        assert pi["beat_market"] == 1
+        assert pi["avg_day_pct"] == pytest.approx(0.5, abs=1e-4)
+        # 停牌票不能进 top_picks 的非 stale 部分
+        stale_flags = [p["stale"] for p in pi["top_picks"]]
+        assert True in stale_flags, "停牌票应被标 stale 后放进 top_picks"
+
+    def test_beat_market_pct_uses_priced_denominator(self, tmp_path):
+        """beat_market_pct 的分母是 priced，不是 total。"""
+        mod, db = self._make_db(
+            tmp_path,
+            picks=[
+                ("A", "甲", "回调买入", 80.0, 10.0, "买入信号"),
+                ("B", "乙", "回调买入", 70.0, 10.0, "买入信号"),
+                ("C", "丙", "回调买入", 60.0, 10.0, "买入信号"),  # 停牌
+                ("D", "丁", "回调买入", 50.0, 10.0, "买入信号"),  # 停牌
+            ],
+            prices=[("A", "2026-12-04", 2.0), ("B", "2026-12-04", 1.0)],
+        )
+        pi = mod.extract_picks_insight(conn_ro(db), "2026-12-04", market_avg_pct=0.0)
+        assert pi["priced"] == 2
+        assert pi["beat_market"] == 2
+        assert pi["beat_market_pct"] == 100.0   # 2/2，不是 2/4
+        assert pi["positive_pct"] == 100.0
+
+    def test_strategy_mix_min_sample_gives_none(self, tmp_path):
+        """样本不足 HIST_MIN_SAMPLES 时 hist_win_rate 是 None，不是 0。"""
+        mod, db = self._make_db(
+            tmp_path,
+            picks=[("A", "甲", "冷门策略", 80.0, 10.0, "买入信号")],
+            prices=[("A", "2026-12-04", 1.0)],
+            outcomes=[("2026-12-04", "A", 0.05, 1, "target")],
+        )
+        mix = mod.extract_picks_insight(conn_ro(db), "2026-12-04")["strategy_mix"]
+        assert len(mix) == 1
+        assert mix[0]["hist_n"] == 1
+        assert mix[0]["hist_win_rate"] is None, "样本不足应为 None，不能是 0"
+
+    def test_strategy_mix_with_enough_samples(self, tmp_path):
+        """样本足够时给出历史胜率。"""
+        mod, db = self._make_db(
+            tmp_path,
+            picks=[("A", "甲", "回调买入", 80.0, 10.0, "买入信号")],
+            prices=[("A", "2026-12-04", 1.0)],
+            outcomes=[("2026-12-03", "A", 0.05, 1, "target")] * 30,
+        )
+        mix = mod.extract_picks_insight(conn_ro(db), "2026-12-04")["strategy_mix"]
+        assert mix[0]["hist_n"] == 30
+        assert mix[0]["hist_win_rate"] == 100.0
+
+    def test_track_record_uses_outcome_sign_not_exit_reason(self, tmp_path):
+        """命中率按 outcome_pct 符号算 —— time 出场也是赢，不能按 exit_reason 分类。"""
+        mod, db = self._make_db(
+            tmp_path,
+            picks=[("A", "甲", "回调买入", 80.0, 10.0, "买入信号")],
+            prices=[("A", "2026-12-04", 1.0)],
+            outcomes=[
+                ("2026-12-04", "A", 0.02, 1, "time"),    # time 出场但赚了
+                ("2026-12-04", "A", 0.03, 1, "time"),    # time 出场但赚了
+                ("2026-12-04", "A", -0.05, 0, "stop"),   # stop 出场亏了
+            ],
+        )
+        tr = mod.extract_track_record(conn_ro(db), "2026-12-04")
+        assert tr["samples"] == 3
+        # 按符号：2 胜 1 负 = 66.7%；按 exit_reason 会算成 0%（全是 time）
+        assert tr["hit_rate"] == pytest.approx(66.7, abs=0.1)
+
+    def test_track_record_empty_when_no_outcomes(self, tmp_path):
+        """没有已判定样本时返回空结构，不抛异常。"""
+        mod, db = self._make_db(
+            tmp_path,
+            picks=[("A", "甲", "回调买入", 80.0, 10.0, "买入信号")],
+            prices=[("A", "2026-12-04", 1.0)],
+        )
+        tr = mod.extract_track_record(conn_ro(db), "2026-12-04")
+        assert tr["samples"] == 0
+        assert tr["hit_rate"] is None
+        assert tr["avg_pct"] is None
+
+    def test_degrades_without_data(self, tmp_path):
+        """没有任何数据时返回空 dict，不抛异常。"""
+        mod, db = self._make_db(tmp_path, picks=[], prices=[])
+        assert mod.extract_picks_insight(conn_ro(db), "2026-12-04") == {}
+        assert mod.extract_track_record(conn_ro(db), "2026-12-04") == {}

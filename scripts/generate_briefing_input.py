@@ -32,6 +32,15 @@ STOCK_TOP_N = 8
 CB_TOP_N = 6
 
 
+#: 买入信号榜的 kind（简报只看这一个分栏）。
+PICK_KIND = "买入信号"
+
+#: 策略历史胜率的最小样本数，不足则 hist_win_rate 置 None（**不是 0**）。
+HIST_MIN_SAMPLES = 30
+
+#: 历史跟踪的窗口（交易日）。
+TRACK_WINDOW = 30
+
 #: 涨跌分档的边界（百分比）。渲染层按这个顺序画分布条。
 BUCKET_EDGES = (
     (">=+3%", 3.0, float("inf")),
@@ -113,6 +122,176 @@ def extract_market_overview(conn: sqlite3.Connection, date: str) -> dict:
         "turnover_yi": round(turnover, 2) if turnover is not None else None,
     }
 
+
+def extract_picks_insight(conn: sqlite3.Connection, date: str,
+                        market_avg_pct: float | None = None) -> dict:
+    """选股榜相对大盘的表现（§3.1 picks_insight）。
+
+    ⚠️ **停牌股必须排除**（spec §3.2 ①）：停牌/退市的票没有当日涨跌，
+    若把它们算进均值与比例，指标会虚高（12-04 有 3 只，其中 rank=1）。
+    它们计入 total 与 unpriced，但不计入 priced / beat_market / 均值。
+    """
+    try:
+        rows = conn.execute(
+            "SELECT p.code, p.name, p.strategy, p.score, p.buy, d.pct_change "
+            "FROM daily_picks p "
+            "LEFT JOIN daily_prices d "
+            "  ON d.code = p.code AND d.trade_date = p.date "
+            "WHERE p.date = ? AND p.kind = ? ORDER BY p.rank",
+            (date, PICK_KIND)).fetchall()
+    except sqlite3.Error:
+        return {}
+
+    if not rows:
+        return {}
+
+    total = len(rows)
+    priced_rows = [r for r in rows if r[5] is not None]
+    unpriced = total - len(priced_rows)
+
+    # 大盘均幅：没传就自己算（同一口径：全市场等权）
+    if market_avg_pct is None:
+        try:
+            row = conn.execute(
+                "SELECT AVG(pct_change) FROM daily_prices "
+                "WHERE trade_date = ? AND pct_change IS NOT NULL",
+                (date,)).fetchone()
+            market_avg_pct = row[0] if row and row[0] is not None else None
+        except sqlite3.Error:
+            market_avg_pct = None
+
+    pcts = [r[5] for r in priced_rows]
+    beat = ([r for r in priced_rows if market_avg_pct is not None
+             and r[5] > market_avg_pct]) if market_avg_pct is not None else []
+    positive = [r for r in priced_rows if r[5] > 0]
+
+    avg_day = round(sum(pcts) / len(pcts), 4) if pcts else None
+    vs_market = (round(avg_day - market_avg_pct, 4)
+                 if avg_day is not None and market_avg_pct is not None else None)
+
+    # 亮点候选：按当日涨幅降序，最多 6 只
+    ordered = sorted(priced_rows, key=lambda r: -r[5])
+    top_picks = []
+    for r in ordered[:6]:
+        top_picks.append({
+            "code": r[0], "name": r[1] or "", "strategy": r[2] or "",
+            "score": round(r[3], 1) if r[3] is not None else None,
+            "buy": r[4], "day_pct": round(r[5], 2),
+            "beat_market": bool(market_avg_pct is not None and r[5] > market_avg_pct),
+            "stale": False,
+        })
+    # 停牌票也放进 top_picks（标 stale），让 LLM 能说「它停牌了」而不是无视它
+    stale_rows = [r for r in rows if r[5] is None]
+    for r in stale_rows[:3]:
+        top_picks.append({
+            "code": r[0], "name": r[1] or "", "strategy": r[2] or "",
+            "score": round(r[3], 1) if r[3] is not None else None,
+            "buy": r[4], "day_pct": None,
+            "beat_market": False, "stale": True,
+        })
+
+    return {
+        "total": total,
+        "priced": len(priced_rows),
+        "unpriced": unpriced,
+        "beat_market": len(beat),
+        "beat_market_pct": round(100.0 * len(beat) / len(priced_rows), 1) if priced_rows else None,
+        "positive_pct": round(100.0 * len(positive) / len(priced_rows), 1) if priced_rows else None,
+        "avg_day_pct": avg_day,
+        "avg_day_pct_vs_market": vs_market,
+        "top_picks": top_picks,
+        "strategy_mix": _strategy_mix(conn, rows),
+    }
+
+
+def _strategy_mix(conn: sqlite3.Connection, rows: list) -> list:
+    """今日各策略的入选只数 + 各策略历史胜率（交叉叙事）。
+
+    样本不足 HIST_MIN_SAMPLES 时 hist_win_rate 置 None（**不是 0**）——
+    0 会被 LLM 当成「这个策略很差」并写进叙事。
+    """
+    counts = {}
+    for r in rows:
+        st = r[2] or "未知"
+        item = counts.setdefault(st, {"strategy": st, "count": 0,
+                                      "score_sum": 0.0, "score_n": 0})
+        item["count"] += 1
+        if r[3] is not None:
+            item["score_sum"] += r[3]
+            item["score_n"] += 1
+
+    try:
+        hist_rows = conn.execute(
+            "SELECT strategy, COUNT(*), SUM(win) FROM pick_outcomes "
+            "WHERE win IS NOT NULL GROUP BY strategy").fetchall()
+    except sqlite3.Error:
+        hist_rows = []
+    hist = {}
+    for st, n, w in hist_rows:
+        hist[st] = (n, round(100.0 * (w or 0) / n, 1) if n else None)
+
+    out = []
+    for st, item in counts.items():
+        n, wr = hist.get(st, (0, None))
+        out.append({
+            "strategy": st,
+            "count": item["count"],
+            "avg_score": round(item["score_sum"] / item["score_n"], 1) if item["score_n"] else None,
+            "hist_win_rate": wr if n >= HIST_MIN_SAMPLES else None,
+            "hist_n": n,
+        })
+    out.sort(key=lambda x: -x["count"])
+    return out
+
+def extract_track_record(conn: sqlite3.Connection, current_date: str,
+                        window_trades: int = TRACK_WINDOW) -> dict:
+    """近 window_trades 个交易日的已判定样本表现（§3.1 track_record）。
+
+    ⚠️ **命中率按 outcome_pct 符号算，不按 exit_reason 分类**（spec §3.2 ⑤）：
+    time（10 日到期）出场占样本 62%，且是赢家的聚集地 —— 按 exit_reason 分类
+    会得出完全不同的结论。
+
+    窗口按**交易日**（用 daily_picks 的日期序列），避开节假日与长假。
+    """
+    try:
+        dates = [r[0] for r in conn.execute(
+            "SELECT DISTINCT date FROM daily_picks "
+            "WHERE date <= ? ORDER BY date DESC LIMIT ?",
+            (current_date, window_trades)).fetchall()]
+    except sqlite3.Error:
+        return {}
+
+    if not dates:
+        return {}
+
+    marks = ",".join("?" * len(dates))
+    try:
+        rows = conn.execute(
+            f"SELECT outcome_pct FROM pick_outcomes "
+            f"WHERE outcome_pct IS NOT NULL AND date IN ({marks})",
+            dates).fetchall()
+    except sqlite3.Error:
+        return {}
+
+    pcts = [r[0] for r in rows]
+    if not pcts:
+        return {"window_trades": window_trades, "samples": 0,
+                "hit_rate": None, "avg_pct": None,
+                "best": None, "worst": None,
+                "note": f"近 {window_trades} 个交易日已判定样本"}
+
+    wins = [p for p in pcts if p > 0]
+    best = max(pcts)
+    worst = min(pcts)
+    return {
+        "window_trades": window_trades,
+        "samples": len(pcts),
+        "hit_rate": round(100.0 * len(wins) / len(pcts), 1),
+        "avg_pct": round(sum(pcts) / len(pcts), 4),
+        "best": round(best, 2),
+        "worst": round(worst, 2),
+        "note": f"近 {window_trades} 个交易日已判定样本",
+    }
 
 def _recent_trade_dates(conn: sqlite3.Connection, before_date: str,
                              limit: int, exclude_current: bool = False) -> list:
