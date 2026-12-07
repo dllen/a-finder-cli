@@ -279,12 +279,69 @@ DSH 插件 performSync 完成 → deliverBriefingTask → agent 生成叙事 →
 - **兜底**：无 LLM 文件时前端用 input 数据 + 规则短句渲染（italic muted 风格）
 - **非交易日**：input 里 `is_trading_day: false`，插件不投递
 
+## 简报的三块新数据（2026-12-07）
+
+ETF 下线后简报曾只剩买卖建议表（而这两块在 `/` 与 `/cb` 页面本就有）⇒ 简报失去
+独立信息价值。现在用「**相对表现**」替代已下线的 ETF「绝对量」数据，三块全部只读
+已有表（`daily_prices` / `daily_picks` / `pick_outcomes`），零联网：
+
+| 块 | 内容 | 来源 |
+|---|---|---|
+| `market_overview` | 涨跌家数、均幅、中位数、6 档分布、成交额/前 20 个交易日均量 | `daily_prices` |
+| `picks_insight` | 跑赢大盘比例、超额收益、当日上涨占比、策略分布×历史胜率 | `daily_picks` + `daily_prices` |
+| `track_record` | 近 30 个交易日的已判定样本命中率与均收益 | `pick_outcomes` |
+
+**核心叙事**（2026-12-04 实测）：大盘 −1.87%、207 家下跌 / 91 家上涨，
+而选股榜 17 只有效样本中 **16 只跑赢大盘（94.1%）、15 只上涨（88.2%）**。
+
+### ⚠️ 三个易错点（改这块前必读）
+
+1. **停牌股必须排除**。12-04 有 3 只票的最新行情停在 11-27（停牌/退市，其中
+   600570 是 rank=1）。它们计入 `total`/`unpriced`，但**不**计入 `priced` /
+   `beat_market` / `positive_pct` / 各均值 ⇒ 否则指标虚高。
+   （`daily_picks.buy` 用的是它们最后一根 K 线的收盘价，这是正确行为。）
+2. **命中率按 `outcome_pct` 符号算，不按 `exit_reason` 分类**。`time`（10 日到期）
+   出场占样本 62%，且是赢家的聚集地（胜率 54.2%）⇒ 分类统计会得出错误结论。
+   同凯利那轮的坑。
+3. **样本不足时 `hist_win_rate` 置 `None`（不是 0）**。0 会被 LLM 当成「这个策略
+   很差」并写进叙事。阈值 `HIST_MIN_SAMPLES = 30`。
+
+### ⚠️ 板块分析做不了（别加）
+
+`fundamentals.sector` 仅 18/301 有值、`hs300_metadata.industry` 为 **0/331**
+（全空串）⇒ 没有任何行业分类数据。prompt 里明确禁止 LLM 写板块归因
+（`禁止写板块/行业结论`）—— 写了就是编造。
+
+### ⚠️ `track_record` 的命中率是负期望（真实数据）
+
+2026-12-04 实测：近 30 个交易日 2,462 个已判定样本，命中率 **37.8%**、
+均收益 **−0.0082%**。这是**真实数据，不是 bug**。prompt 要求
+「若命中率低于 50%，如实说，不要粉饰」—— **别在实现时把它「修好看」**，
+那等于让简报撒谎。简报的价值恰恰是同时呈现优势与短板。
+
+### 新增/改动清单
+
+- `scripts/generate_briefing_input.py`：新增 `extract_market_overview` /
+  `extract_picks_insight` / `extract_track_record` + `_recent_trade_dates` /
+  `_strategy_mix`；**`build_briefing_input()` 的 return dict 必须包含三个新键**
+  （⚠️ 实施时漏过这一步 —— 单测直接调 extractor 全绿，但整条链断掉。
+  现在有 `tests/test_briefing.py::TestBriefingInputWiring` 锁死）。
+- `static/js/briefing.js`：新增 `renderOverview` / `renderInsight` /
+  `bucketMid` / `escapeHtml`；启用早已写好但从未使用的 `.pick-card` 样式。
+- `plugins/dsh-a-finder-sync/lib/briefing.js`：prompt 改为两段式
+  （市场概况 + 选股解读）；`validateBriefingOutput()` **只放宽不收紧**
+  （新字段可选，旧文件仍合法）。
+- 类名迁移：`etf-tag`/`etf-up`/`etf-down`/`etf-flat`/`etf-source` →
+  `briefing-*`（**修 ETF 下线时引入的样式回归**，影响面仅简报页）。
+- `templates/briefing.html` + `date_filter` 组件：可回看历史简报。
+
 ## 关键文件
 
-- `scripts/generate_briefing_input.py`：数据提取
+- `scripts/generate_briefing_input.py`：数据提取（含三块新数据）
 - `plugins/dsh-a-finder-sync/lib/briefing.js`：prompt 构造 + 校验 + Schedule 投递
-- `static/js/briefing.js` + `static/css/briefing.css`：前端时间轴渲染
+- `static/js/briefing.js` + `static/css/briefing.css`：前端渲染（市场概况/选股解读/亮点）
 - `templates/briefing.html`：页面模板
+- `tests/test_briefing.py` / `tests/test_briefing_frontend.py`：数据层 + 前端回归锁
 
 ## 不做的事
 

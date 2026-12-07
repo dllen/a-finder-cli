@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from 'components/date_filter.html' import date_filter %}
 {% set active_page = "briefing" %}
 {% block title %}每日简报{% endblock %}
 {% block description %}每日市场简报：盘中资金节奏、近期事件、股票买入建议与可转债建议。{% endblock %}
@@ -6,16 +7,21 @@
 <main class="container briefing-page" id="main">
 <header class="briefing-head">
 <h1 class="briefing-head__title">每日简报</h1>
+<div class="briefing-head__tools">
+{{ date_filter('briefing-date', '日期', compact=true) }}
+</div>
 <div class="briefing-head__meta">
-<span class="etf-tag" id="briefingDate">--</span>
-<span class="etf-tag" id="briefingVersion">--</span>
+<span class="briefing-chip" id="briefingDate">--</span>
+<span class="briefing-chip" id="briefingVersion">--</span>
 </div>
 </header>
+<div id="briefing-overview" class="briefing-overview"></div>
+<div id="briefing-insight" class="briefing-insight"></div>
 <div id="briefing-timeline" class="briefing-timeline"></div>
 <div id="briefing-events" class="briefing-events"></div>
 <div id="briefing-stock" class="briefing-stock"></div>
 <div id="briefing-cb" class="briefing-cb"></div>
-<p class="etf-source">数据来源：Choice、东方财富、交易所两融披露。客观数据仅供参考，不构成投资建议。</p>
+<p class="briefing-source">数据来源：Choice、东方财富、交易所两融披露。客观数据仅供参考，不构成投资建议。</p>
 </main>
 {% endblock %}
 {% block scripts %}
