@@ -279,6 +279,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 「样本少」等弱化标注：不能抢眼，但必须看得见 */
+.briefing-muted {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
 /* ---- 空态 ---- */
 .briefing-empty {
   padding: var(--space-xl);

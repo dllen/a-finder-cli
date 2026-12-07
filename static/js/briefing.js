@@ -133,6 +133,48 @@ function renderInsight(data) {
     html += "</div>";
   }
 
+  // ---- 策略证据（凯利口径）----
+  // 这是 strategy_mix 首次被渲染：它原本只进 prompt，读者一直看不见。
+  // ⚠️ 不放 f*：当前 b/l 只有 2.5%-10.5%，凯利给的理论仓位会到 1756%，
+  // 印出来一定会被误读成「满仓」。见 spec §4.1。
+  const mix = pi.strategy_mix || [];
+  if (mix.length) {
+    html += '<h2 class="briefing-section__title">策略证据</h2>';
+    html += '<div class="advice-table-wrap"><table class="advice-table"><thead><tr>';
+    html += '<th>策略</th><th class="num">只数</th><th class="num">历史胜率</th>';
+    html += '<th class="num">期望</th><th>稳定性</th><th class="num">建议止损</th>';
+    html += '</tr></thead><tbody>';
+    let pass = 0;
+    for (const m of mix) {
+      const e = m.expectancy_pct;
+      const eText = e == null ? "—" : signed(e, 2) + "%";
+      const eCls = e == null ? "briefing-flat" : pctClass(e);
+      // 样本不足必须标出来：实测 RSI超卖是唯一「稳定」且期望最高的行，
+      // 但它 n=83 < 150，不标注会被误读成最优。
+      const thin = m.enough_samples === false
+        ? ' <span class="briefing-muted">样本少</span>' : "";
+      const stop = m.implied_stop_pct;
+      const stopText = stop == null ? "—" : fmt(stop, 2) + "%";
+      // 只显示破折号会被当成「缺数据」，必须解释它的含义。
+      const stopAttr = stop == null
+        ? ' title="负期望，按凯利口径不宜开仓"' : "";
+      const stableText = m.stable ? "稳定" : "不稳定";
+      if (e != null && e > 0 && m.stable === true && m.enough_samples === true) pass++;
+      html += "<tr>";
+      html += "<td>" + escapeHtml(m.strategy || "") + "</td>";
+      html += '<td class="num">' + fmt(m.count, 0) + "</td>";
+      html += '<td class="num">' +
+              (m.hist_win_rate == null ? "—" : fmt(m.hist_win_rate, 1) + "%") + "</td>";
+      html += '<td class="num ' + eCls + '">' + eText + thin + "</td>";
+      html += "<td>" + escapeHtml(stableText) + "</td>";
+      html += '<td class="num"' + stopAttr + ">" + stopText + "</td>";
+      html += "</tr>";
+    }
+    html += "</tbody></table></div>";
+    html += '<p class="briefing-fact">今日 ' + fmt(mix.length, 0) + " 个策略中 " +
+            fmt(pass, 0) + " 个同时满足 <strong>正期望 ∧ 稳定 ∧ 样本充足</strong></p>";
+  }
+
   // 今日亮点（启用早已写好但从未使用的 .pick-card 样式）
   if (highlights.length) {
     html += '<h2 class="briefing-section__title">今日亮点</h2>';

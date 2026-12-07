@@ -140,3 +140,49 @@ class TestBriefingDateFilter:
         """
         js = (ROOT / "static" / "js" / "date-filter.js").read_text(encoding="utf-8")
         assert "briefing" not in js, "不该在共享的 date-filter.js 里加简报专属逻辑"
+
+
+class TestStrategyEvidenceTable:
+    """策略证据表（spec §6）。"""
+
+    def test_renders_six_columns(self):
+        js = (ROOT / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+        for col in ("策略", "只数", "历史胜率", "期望", "稳定性", "建议止损"):
+            assert col in js, "表头缺列：" + col
+        assert "strategy_mix" in js, "没读 strategy_mix"
+
+    def test_none_stop_has_explaining_title(self):
+        """建议止损为 None 时必须带 title 解释，不能只显示破折号。"""
+        js = (ROOT / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+        assert "负期望，按凯利口径不宜开仓" in js
+
+    def test_marks_insufficient_samples(self):
+        """enough_samples=false 的行必须标「样本少」。"""
+        js = (ROOT / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+        assert "样本少" in js
+        assert "enough_samples" in js
+
+    def test_footnote_counts_three_gates(self):
+        """脚注要数「同时满足 正期望 / 稳定 / 样本充足」的个数。"""
+        js = (ROOT / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+        assert "正期望" in js and "稳定" in js and "样本充足" in js
+
+    def test_handles_old_payload_without_new_fields(self):
+        """旧 payload（没有新字段）必须仍能渲染（spec §8 硬要求）。
+
+        靠的是两处防御：strategy_mix 缺省为空数组、数值字段 == null 时显示破折号。
+        这里锁住这两处机制，而不是去模拟 DOM。
+        """
+        js = (ROOT / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+        assert "pi.strategy_mix || []" in js, "缺 strategy_mix 时应降级为空数组"
+        assert "m.expectancy_pct" in js and "== null" in js, "缺 expectancy_pct 时应显示破折号"
+
+    def test_muted_class_defined_in_css(self):
+        css = (ROOT / "static" / "css" / "briefing.css").read_text(encoding="utf-8")
+        assert ".briefing-muted" in css
+
+    def test_js_syntax_valid(self):
+        r = subprocess.run(["node", "--check",
+                            str(ROOT / "static" / "js" / "briefing.js")],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
