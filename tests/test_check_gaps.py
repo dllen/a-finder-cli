@@ -1,5 +1,6 @@
 """缺口扫描脚本（scripts/check_gaps.py）的测试。"""
 
+import datetime as dt
 import importlib.util
 import sqlite3
 from pathlib import Path
@@ -98,27 +99,76 @@ class TestTodayIsTimeAware:
     """
 
     def _patch_now(self, monkeypatch, hour, minute, day=None):
-        import datetime as dt
         day = day or dt.date.today()
         fixed = dt.datetime(day.year, day.month, day.day, hour, minute,
                             tzinfo=dt.timezone(dt.timedelta(hours=8)))
         monkeypatch.setattr(gaps_mod, "_beijing_now", lambda: fixed)
         return day
 
-    def _weekday_day(self):
-        """找一个工作日当「今天」（周末测不出交易日逻辑）。"""
-        import datetime as dt
-        d = dt.date.today()
+    #: 固定的「今天」。用固定日期而不是真实今天，本 class 才是确定的 ——
+    #: `_patch_now` 已经把 `_beijing_now()` 整体替换掉，`today` 没有理由
+    #: 跟着真实日历走。
+    #:
+    #: ⚠️ 2026-12-07 修：这里原先用 `_weekday_day()`（跟着真实今天走）+
+    #: `day - timedelta(days=1)` 当「上一个交易日」。**周一跑测试时
+    #: `day - 1` 是周日**（不是交易日）⇒ seed 进去的数据不被认作前一日
+    #: ⇒ 真正的上一交易日（周五）被判成缺口 ⇒ 「收盘前不该报缺口」用例假红。
+    #: 这类 bug 只在**周一和长假之后**复现，极难联想 —— 所以现在两个都改掉：
+    #: 日期固定，且「上一交易日」用真日历算。
+    _TRADING_DAY = dt.date(2026, 10, 22)   # 周四，与同文件其他用例同一周
+
+    @staticmethod
+    def _prev_trading_day(day):
+        """真正的上一个**交易日**（不是简单的 `day - 1`）。
+
+        周一的前一交易日是上周五；长假后可能更远。
+        """
+        from market_calendar import trading_days
+        # 回看 15 个自然日，足够覆盖周末 + 一般长假
+        days = trading_days(day - dt.timedelta(days=15),
+                            day - dt.timedelta(days=1))
+        if days:
+            return dt.date.fromisoformat(days[-1])
+        # chinese_calendar 不可用时的兜底：只跳周末
+        d = day - dt.timedelta(days=1)
         while d.weekday() >= 5:
             d -= dt.timedelta(days=1)
         return d
 
+    def test_prev_trading_day_skips_weekend(self):
+        """回归锁：`_prev_trading_day` 必须跨过周末。
+
+        ⚠️ 2026-12-07：这个 class 原先直接写 `day - timedelta(days=1)` 当
+        「上一交易日」。**周一跑测试时那是周日** ⇒ seed 的 300 只数据落在
+        非交易日上 ⇒ 真正的上一交易日（周五）被判成缺口 ⇒
+        `test_before_close_today_not_expected` 与 `test_boundary_1530` 假红。
+        而且只在**周一 / 长假后**复现，平时跑永远绿。
+
+        这条用例把「周一 → 前一交易日是周五」钉死；一旦有人把 helper 改回
+        `day - 1`，这里立刻红。
+        """
+        monday = dt.date(2026, 12, 7)          # 2026-12-07 是周一
+        prev = self._prev_trading_day(monday)
+        assert prev == dt.date(2026, 12, 4), (
+            f"周一的前一交易日应是周五 2026-12-04，实际 {prev}"
+        )
+        assert prev.weekday() == 4, "前一交易日不能落在周末"
+
+    def test_prev_trading_day_is_a_real_trading_day(self):
+        """前一日必须是真交易日（非补班周末、非节假日）。"""
+        from market_calendar import trading_days
+        for day in (dt.date(2026, 10, 22),   # 周四
+                    dt.date(2026, 12, 7)):   # 周一
+            prev = self._prev_trading_day(day)
+            assert prev.isoformat() in trading_days(prev, prev), (
+                f"{day} 的前一交易日 {prev} 不是真交易日"
+            )
+
     def test_before_close_today_not_expected(self, db, monkeypatch):
         """收盘前（09:00）→ 当天不算期望 ⇒ 不报假缺口。"""
         path, conn = db
-        day = self._patch_now(monkeypatch, 9, 0, self._weekday_day())
-        import datetime as dt
-        _seed(conn, (day - dt.timedelta(days=1)).isoformat(),
+        day = self._patch_now(monkeypatch, 9, 0, self._TRADING_DAY)
+        _seed(conn, self._prev_trading_day(day).isoformat(),
               ["60%04d" % i for i in range(300)])
         report = gaps_mod.find_gaps(path, 1, 280, today=day)
         assert report["gaps"] == [], "收盘前不该把当天算成缺口"
@@ -126,9 +176,8 @@ class TestTodayIsTimeAware:
     def test_after_close_today_is_expected(self, db, monkeypatch):
         """收盘后（16:00）→ 当天**算**期望 ⇒ 缺了就要报（这是之前漏掉的那半天）。"""
         path, conn = db
-        day = self._patch_now(monkeypatch, 16, 0, self._weekday_day())
-        import datetime as dt
-        _seed(conn, (day - dt.timedelta(days=1)).isoformat(),
+        day = self._patch_now(monkeypatch, 16, 0, self._TRADING_DAY)
+        _seed(conn, self._prev_trading_day(day).isoformat(),
               ["60%04d" % i for i in range(300)])
         report = gaps_mod.find_gaps(path, 1, 280, today=day)
         assert [g["date"] for g in report["gaps"]] == [day.isoformat()], (
@@ -138,10 +187,9 @@ class TestTodayIsTimeAware:
     def test_after_close_today_present_is_clean(self, db, monkeypatch):
         """收盘后当天数据齐全 ⇒ 无缺口。"""
         path, conn = db
-        day = self._patch_now(monkeypatch, 16, 0, self._weekday_day())
-        import datetime as dt
+        day = self._patch_now(monkeypatch, 16, 0, self._TRADING_DAY)
         _seed(conn, day.isoformat(), ["60%04d" % i for i in range(300)])
-        _seed(conn, (day - dt.timedelta(days=1)).isoformat(),
+        _seed(conn, self._prev_trading_day(day).isoformat(),
               ["60%04d" % i for i in range(300)])
         report = gaps_mod.find_gaps(path, 1, 280, today=day)
         assert report["gaps"] == []
@@ -149,9 +197,8 @@ class TestTodayIsTimeAware:
     def test_boundary_1530(self, db, monkeypatch):
         """15:30 是分界线：15:29 不算、15:30 算。"""
         path, conn = db
-        day = self._weekday_day()
-        import datetime as dt
-        _seed(conn, (day - dt.timedelta(days=1)).isoformat(),
+        day = self._TRADING_DAY
+        _seed(conn, self._prev_trading_day(day).isoformat(),
               ["60%04d" % i for i in range(300)])
 
         self._patch_now(monkeypatch, 15, 29, day)
@@ -164,9 +211,8 @@ class TestTodayIsTimeAware:
     def test_include_today_forces_expected(self, db, monkeypatch):
         """`--include-today` 无视时间，强制把当天算进去。"""
         path, conn = db
-        day = self._patch_now(monkeypatch, 9, 0, self._weekday_day())
-        import datetime as dt
-        _seed(conn, (day - dt.timedelta(days=1)).isoformat(),
+        day = self._patch_now(monkeypatch, 9, 0, self._TRADING_DAY)
+        _seed(conn, self._prev_trading_day(day).isoformat(),
               ["60%04d" % i for i in range(300)])
         report = gaps_mod.find_gaps(path, 1, 280, today=day, include_today=True)
         assert [g["date"] for g in report["gaps"]] == [day.isoformat()]
@@ -174,7 +220,6 @@ class TestTodayIsTimeAware:
     def test_historical_today_param_still_expected(self, db, monkeypatch):
         """`--today` 传历史日期时照常算进去（那种日期的数据本来就该在）。"""
         path, conn = db
-        import datetime as dt
         self._patch_now(monkeypatch, 9, 0)
         past = dt.date.today() - dt.timedelta(days=14)
         while past.weekday() >= 5:
