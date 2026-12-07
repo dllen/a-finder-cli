@@ -24,11 +24,117 @@ from __future__ import annotations
 import argparse
 import json
 import sqlite3
+import statistics
 from pathlib import Path
 
 #: 股票建议取「买入信号」榜前 N 只；转债建议取前 N 只。
 STOCK_TOP_N = 8
 CB_TOP_N = 6
+
+
+#: 涨跌分档的边界（百分比）。渲染层按这个顺序画分布条。
+BUCKET_EDGES = (
+    (">=+3%", 3.0, float("inf")),
+    ("+1~+3%", 1.0, 3.0),
+    ("0~+1%", 0.005, 1.0),
+    ("-1~0%", -1.0, 0.005),
+    ("-3~-1%", -3.0, -1.0),
+    ("<=-3%", float("-inf"), -3.0),
+)
+
+#: 量能分位的回看窗口（交易日）。不含当日。
+VOLUME_WINDOW = 20
+
+#: |pct_change| 小于这个值算「平」。
+FLAT_EPS = 0.005
+
+
+def extract_market_overview(conn: sqlite3.Connection, date: str) -> dict:
+    """市场宽度统计（§3.1 market_overview）。
+
+    「平」的判定用 |pct_change| <= FLAT_EPS（0.005%），与分档边界一致 ——
+    否则同一只票会既不进「涨」也不进「跌」档。
+    """
+    rows = []
+    try:
+        rows = [r[0] for r in conn.execute(
+            "SELECT pct_change FROM daily_prices "
+            "WHERE trade_date=? AND pct_change IS NOT NULL", (date,))]
+    except sqlite3.Error:
+        rows = []
+
+    if not rows:
+        return {}
+
+    advancing = sum(1 for p in rows if p > FLAT_EPS)
+    declining = sum(1 for p in rows if p < -FLAT_EPS)
+    unchanged = len(rows) - advancing - declining
+
+    distribution = []
+    for label, lo, hi in BUCKET_EDGES:
+        n = sum(1 for p in rows if lo <= p < hi)
+        distribution.append({"label": label, "count": n})
+
+    # 量能：当日总成交额 vs 前 VOLUME_WINDOW 个交易日均额（不含当日）
+    turnover = None
+    try:
+        r = conn.execute(
+            "SELECT SUM(amount) FROM daily_prices WHERE trade_date=?", (date,)).fetchone()
+        turnover = r[0] if r and r[0] else None
+    except sqlite3.Error:
+        turnover = None
+
+    ratio = None
+    if turnover is not None:
+        prev_dates = _recent_trade_dates(conn, date, VOLUME_WINDOW, exclude_current=True)
+        if prev_dates:
+            marks = ",".join("?" * len(prev_dates))
+            try:
+                r = conn.execute(
+                    f"SELECT SUM(amount) FROM daily_prices WHERE trade_date IN ({marks})",
+                    prev_dates).fetchone()
+                total = r[0] if r and r[0] else 0.0
+                if total > 0:
+                    ratio = round(turnover / (total / len(prev_dates)), 4)
+            except sqlite3.Error:
+                ratio = None
+
+    return {
+        "trade_date": date,
+        "advancing": advancing,
+        "declining": declining,
+        "unchanged": unchanged,
+        "avg_pct": round(sum(rows) / len(rows), 4),
+        "median_pct": round(statistics.median(rows), 4),
+        "up_3pct": sum(1 for p in rows if p >= 3.0),
+        "down_3pct": sum(1 for p in rows if p <= -3.0),
+        "distribution": distribution,
+        "volume_ratio_20d": ratio,
+        "turnover_yi": round(turnover, 2) if turnover is not None else None,
+    }
+
+
+def _recent_trade_dates(conn: sqlite3.Connection, before_date: str,
+                             limit: int, exclude_current: bool = False) -> list:
+    """before_date 之前最近的 limit 个交易日（升序）。
+
+    exclude_current=True 时不含 before_date 当天 —— 量能分位必须排除当日，
+    否则「当日成交额 / 含当日的均额」恒小于 1，没有意义。
+    """
+    try:
+        if exclude_current:
+            rows = conn.execute(
+                "SELECT DISTINCT trade_date FROM daily_prices "
+                "WHERE trade_date < ? ORDER BY trade_date DESC LIMIT ?",
+                (before_date, limit)).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT DISTINCT trade_date FROM daily_prices "
+                "WHERE trade_date <= ? ORDER BY trade_date DESC LIMIT ?",
+                (before_date, limit)).fetchall()
+    except sqlite3.Error:
+        return []
+    return sorted(r[0] for r in rows)
 
 
 def _rr(buy: float, stop: float, target: float) -> float:

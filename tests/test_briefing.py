@@ -17,6 +17,12 @@ def _load_script():
         sys.path.pop(0)
 
 
+def conn_ro(db_path):
+    """只读连接：测试里用，避免误建库/误写。"""
+    import sqlite3
+    return sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+
+
 class TestBriefingInputExtraction:
     def test_extracts_stock_advice_from_db(self, tmp_path):
         import sqlite3
@@ -168,3 +174,88 @@ class TestBriefingExport:
         html = _render_static_page("briefing.html", today="2026-11-24", year=2026)
         assert "每日简报" in html
         assert 'id="briefing-timeline"' in html
+
+class TestMarketOverview:
+    """市场宽度统计（§3.1 market_overview）。"""
+
+    def _make_db(self, tmp_path, rows):
+        """rows: [(code, trade_date, pct_change, amount)] -> db 路径"""
+        import sqlite3
+        mod = _load_script()
+        db = tmp_path / "m.db"
+        conn = sqlite3.connect(db)
+        conn.execute(
+            "CREATE TABLE daily_prices (code TEXT, trade_date TEXT, close REAL, "
+            "volume REAL, amount REAL, pct_change REAL, adj_basis TEXT)"
+        )
+        for code, d, pct, amt in rows:
+            conn.execute(
+                "INSERT INTO daily_prices VALUES (?,?,?,?,?,?,?)",
+                (code, d, 10.0, 100.0, amt, pct, "none"),
+            )
+        conn.commit()
+        conn.close()
+        return mod, str(db)
+
+    def test_counts_advancing_declining_unchanged(self, tmp_path):
+        """涨跌家数按 pct_change 的符号分档，|pct| <= 0.005 算平。"""
+        mod, db = self._make_db(tmp_path, [
+            ("A", "2026-12-04", 3.0, 100.0),
+            ("B", "2026-12-04", -2.0, 100.0),
+            ("C", "2026-12-04", 0.001, 100.0),   # 平
+            ("D", "2026-12-04", -0.001, 100.0),  # 平
+        ])
+        ov = mod.extract_market_overview(conn_ro(db), "2026-12-04")
+        assert ov["advancing"] == 1
+        assert ov["declining"] == 1
+        assert ov["unchanged"] == 2
+
+    def test_avg_and_median_pct(self, tmp_path):
+        """均幅是等权平均；中位数用 statistics.median。"""
+        mod, db = self._make_db(tmp_path, [
+            ("A", "2026-12-04", 2.0, 100.0),
+            ("B", "2026-12-04", -1.0, 100.0),
+            ("C", "2026-12-04", 4.0, 100.0),
+        ])
+        ov = mod.extract_market_overview(conn_ro(db), "2026-12-04")
+        # 实现对所有百分比保留 4 位小数（JSON 可读性），故用 approx
+        assert ov["avg_pct"] == pytest.approx(5 / 3, abs=1e-4)
+        assert ov["median_pct"] == pytest.approx(2.0, abs=1e-4)
+
+    def test_distribution_buckets(self, tmp_path):
+        """分布分档固定 6 档，顺序固定（渲染层依赖）。"""
+        mod, db = self._make_db(tmp_path, [
+            ("A", "2026-12-04", 3.5, 100.0),
+            ("B", "2026-12-04", 2.0, 100.0),
+            ("C", "2026-12-04", 0.5, 100.0),
+            ("D", "2026-12-04", -0.5, 100.0),
+            ("E", "2026-12-04", -2.0, 100.0),
+            ("F", "2026-12-04", -3.5, 100.0),
+        ])
+        ov = mod.extract_market_overview(conn_ro(db), "2026-12-04")
+        assert [d["label"] for d in ov["distribution"]] == [
+            ">=+3%", "+1~+3%", "0~+1%", "-1~0%", "-3~-1%", "<=-3%",
+        ]
+        assert [d["count"] for d in ov["distribution"]] == [1, 1, 1, 1, 1, 1]
+        assert ov["up_3pct"] == 1
+        assert ov["down_3pct"] == 1
+
+    def test_volume_ratio_uses_previous_20_trading_days(self, tmp_path):
+        """量能分位 = 当日成交额 / 前 20 个交易日均额；不含当日。"""
+        mod, db = self._make_db(tmp_path, [
+            ("A", "2026-12-04", 1.0, 200.0),   # 当日
+            ("A", "2026-12-03", 1.0, 100.0),   # 前一日
+            ("A", "2026-12-02", 1.0, 100.0),
+        ])
+        ov = mod.extract_market_overview(conn_ro(db), "2026-12-04")
+        # 前 2 个交易日均额 = 100，当日 200 => 2.0
+        assert ov["volume_ratio_20d"] == 2.0
+
+    def test_volume_ratio_zero_denominator(self, tmp_path):
+        """历史无成交额时不得除零 —— 返回 None。"""
+        mod, db = self._make_db(tmp_path, [
+            ("A", "2026-12-04", 1.0, 200.0),
+        ])
+        ov = mod.extract_market_overview(conn_ro(db), "2026-12-04")
+        assert ov["volume_ratio_20d"] is None
+        assert ov["turnover_yi"] == 200.0
