@@ -438,11 +438,22 @@ def build_briefing_input(site_data: Path | None = None,
 
     stock_advice = {"buy": [], "count_by_group": {}}
     cb_advice = {"buy": [], "alerts": []}
+    # 新增三块（§3.1）：市场宽度 / 选股相对表现 / 历史跟踪。
+    # 任一块取数失败都降级为空结构，**绝不抛异常** —— 简报是降级型产物。
+    market_overview = {}
+    picks_insight = {}
+    track_record = {}
     if db_path:
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
             stock_advice = extract_stock_advice(conn, date)
             cb_advice = extract_cb_advice(conn, date)
+            market_overview = extract_market_overview(conn, date)
+            # picks_insight 需要大盘均幅做基准 —— 复用 market_overview 的同一口径，
+            # 避免两处各算一遍导致「跑赢大盘」的分母不一致。
+            picks_insight = extract_picks_insight(
+                conn, date, market_avg_pct=market_overview.get("avg_pct"))
+            track_record = extract_track_record(conn, date)
             conn.close()
         except Exception:
             pass
@@ -460,6 +471,10 @@ def build_briefing_input(site_data: Path | None = None,
         "stock_advice": stock_advice,
         "cb_advice": cb_advice,
         "recent_events": [],
+        # 新增：驱动简报叙事的三块（§3.1）
+        "market_overview": market_overview,
+        "picks_insight": picks_insight,
+        "track_record": track_record,
     }
 
 

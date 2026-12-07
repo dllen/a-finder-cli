@@ -367,20 +367,28 @@ BRIEFING_JS = PLUGIN_LIB / "briefing.js"
 
 
 def test_briefing_prompt_contains_data(project):
+    """prompt 必须带日期、真实数据、输出格式要求。
+
+    ⚠️ 2026-12-06：原先这里断言 prompt 含「节点」—— 那是 ETF 时代的要求
+    （要求写 5-7 个盘中节点）。ETF 下线后 intraday 恒为 null，
+    改要求「市场概况 / 选股解读」两段式（见 test_briefing_prompt_requires_new_sections）。
+    """
     source = """
 const mod = await import('__BRIEFING_JS__')
-const input = { date: '2026-11-24', is_trading_day: true, intraday: { peak_minute: { time: '14:57', amount_yi: 24.84 } } }
+const input = { date: '2026-11-24', is_trading_day: true,
+  market_overview: { advancing: 91, declining: 207, avg_pct: -1.87 },
+  picks_insight: { total: 20, beat_market_pct: 94.1 } }
 const prompt = mod.buildBriefingPrompt(input, '/path/to/project')
 process.stdout.write(JSON.stringify({
   hasDate: prompt.includes('2026-11-24'),
-  hasPeak: prompt.includes('14:57'),
-  hasInstruction: prompt.includes('节点'),
+  hasData: prompt.includes('94.1'),
+  hasInstruction: prompt.includes('market_summary'),
   hasJsonSchema: prompt.includes('JSON'),
 }))
 """.replace("__BRIEFING_JS__", BRIEFING_JS.as_uri())
     got = _run_node(source, project)
     assert got["hasDate"] is True
-    assert got["hasPeak"] is True
+    assert got["hasData"] is True
     assert got["hasInstruction"] is True
     assert got["hasJsonSchema"] is True
 
@@ -418,3 +426,84 @@ def test_node_available():
     _require_node()
     proc = subprocess.run(["node", "--version"], capture_output=True, text=True)
     assert proc.returncode == 0, "node 不可用，无法跑插件契约测试"
+
+def test_briefing_prompt_requires_new_sections(project):
+    """prompt 必须要求新的两段式（market_summary / picks_commentary）。"""
+    source = """
+const mod = await import('__BRIEFING_JS__')
+const input = {
+  date: '2026-12-04', is_trading_day: true,
+  market_overview: { advancing: 91, declining: 207, unchanged: 2, avg_pct: -1.87,
+                     median_pct: -1.44, distribution: [{label: '>=+3%', count: 9}],
+                     volume_ratio_20d: 1.16, turnover_yi: 6021.9 },
+  picks_insight: { total: 20, priced: 17, unpriced: 3, beat_market: 16,
+                   beat_market_pct: 94.1, positive_pct: 88.2,
+                   avg_day_pct: 1.46, avg_day_pct_vs_market: 3.34,
+                   top_picks: [{code:'600809',name:'山西汾酒',strategy:'动量突破',score:55.6,day_pct:4.96}],
+                   strategy_mix: [{strategy:'回调买入',count:12,hist_win_rate:44.3,hist_n:3541}] },
+  track_record: { window_trades: 30, samples: 2462, hit_rate: 37.8, avg_pct: -0.0082 },
+}
+const prompt = mod.buildBriefingPrompt(input, '/path/to/project')
+process.stdout.write(JSON.stringify({
+  hasDate: prompt.includes('2026-12-04'),
+  hasMarketSummary: prompt.includes('market_summary'),
+  hasPicksCommentary: prompt.includes('picks_commentary'),
+  hasRelativePerf: prompt.includes('beat_market_pct'),
+  hasAvgVsMarket: prompt.includes('avg_day_pct_vs_market'),
+  hasTrackRecord: prompt.includes('track_record'),
+  hasNoSectorRule: prompt.includes('禁止写板块/行业结论'),
+  hasData: prompt.includes('94.1'),
+  hasSchema: prompt.includes('JSON'),
+}))
+""".replace("__BRIEFING_JS__", BRIEFING_JS.as_uri())
+    got = _run_node(source, project)
+    assert got["hasDate"] is True
+    assert got["hasMarketSummary"] is True, "prompt 未要求 market_summary"
+    assert got["hasPicksCommentary"] is True, "prompt 未要求 picks_commentary"
+    assert got["hasRelativePerf"] is True, "prompt 未要求讲相对表现"
+    assert got["hasAvgVsMarket"] is True, "prompt 未要求讲超额收益"
+    assert got["hasTrackRecord"] is True, "prompt 未要求历史跟踪"
+    assert got["hasNoSectorRule"] is True, "prompt 未禁止板块归因（幻觉来源）"
+    assert got["hasData"] is True, "prompt 没带上真实数据"
+    assert got["hasSchema"] is True
+
+
+def test_briefing_prompt_does_not_require_intraday(project):
+    """ETF 已下线：prompt 不该再要求写 5-7 个盘中节点。"""
+    source = """
+const mod = await import('__BRIEFING_JS__')
+const input = { date: '2026-12-04', is_trading_day: true, intraday: null }
+const prompt = mod.buildBriefingPrompt(input, '/path/to/project')
+process.stdout.write(JSON.stringify({
+  mentionsNodes: prompt.includes('5-7 个时间节点'),
+  mentionsIntradayOnly: prompt.includes('仅当数据里的 intraday'),
+}))
+""".replace("__BRIEFING_JS__", BRIEFING_JS.as_uri())
+    got = _run_node(source, project)
+    assert got["mentionsNodes"] is False, "prompt 还在要求写盘中节点（数据已下线）"
+
+
+def test_briefing_validate_accepts_new_schema(project):
+    """新字段存在时校验类型；旧文件仍必须合法。"""
+    source = """
+const mod = await import('__BRIEFING_JS__')
+const old = { date: '2026-12-04', intraday_nodes: [], events: [], picks_highlight: [] }
+const withNew = { date: '2026-12-04', intraday_nodes: [], events: [], picks_highlight: [],
+                  market_summary: '普跌的一天', picks_commentary: '选股抗跌',
+                  track_record: { samples: 10, hit_rate: 50.0 } }
+const badSummary = { date: '2026-12-04', intraday_nodes: [], events: [], picks_highlight: [],
+                     market_summary: 123 }
+const badTrack = { date: '2026-12-04', intraday_nodes: [], events: [], picks_highlight: [],
+                   track_record: 'not-an-object' }
+process.stdout.write(JSON.stringify({
+  old: mod.validateBriefingOutput(old, '2026-12-04'),
+  withNew: mod.validateBriefingOutput(withNew, '2026-12-04'),
+  badSummary: mod.validateBriefingOutput(badSummary, '2026-12-04'),
+  badTrack: mod.validateBriefingOutput(badTrack, '2026-12-04'),
+}))
+""".replace("__BRIEFING_JS__", BRIEFING_JS.as_uri())
+    got = _run_node(source, project)
+    assert got["old"] is True, "旧文件必须仍然合法（只放宽不收紧）"
+    assert got["withNew"] is True, "新字段合法时被拒"
+    assert got["badSummary"] is False, "market_summary 类型错误时应拒绝"
+    assert got["badTrack"] is False, "track_record 类型错误时应拒绝"

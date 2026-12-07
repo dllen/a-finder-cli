@@ -31,27 +31,46 @@ export function shouldGenerateBriefing(input, dbLatest) {
 export function buildBriefingPrompt(input, projectDir) {
   const dataJson = JSON.stringify(input, null, 1)
   return [
-    '你是 a-finder 每日简报生成器。根据以下市场数据，生成一份时间流简报。',
+    '你是 a-finder 每日简报生成器。根据以下市场数据，写一段有洞察的市场解读。',
     '',
     '项目目录：' + projectDir,
     '',
     '要求：',
-    '1. 「当日盘中节奏」：**仅当数据里的 intraday 不为 null 时**才写 5-7 个时间节点',
-    '   （intraday_nodes），每个节点一句话解读（方向、量级、与常态的对比），不要罗列数字。',
-    '   若 intraday 为 null（ETF 资金看板已下线，2026-12-06），intraday_nodes 输出空数组 []。',
-    '2. 「近期事件回顾」：**仅当数据里的 recent_events 非空时**才挑 3-4 件事（events）。',
-    '   若 recent_events 为空（同样因 ETF 看板下线），events 输出空数组 []。',
-    '   ⚠️ 不要为了凑数去编造当日资金流或放量事件 —— 没有数据就留空。',
-    '3. 「选股亮点」：挑 3 只最有代表性的票（picks_highlight），说明为什么值得注意。',
-    '4. 语气：客观、简洁、有洞察。不用感叹号，不用「值得关注」这类空话。',
-    '5. 输出严格 JSON，写入文件 ' + join(projectDir, 'site', 'data', 'briefing-' + input.date + '.json'),
+    '1. 「市场概况」（market_summary）：2-4 句，讲清今天的**市场整体**。',
+    '   必须基于 market_overview 的真实数字：涨跌家数、均幅、涨跌分布、成交量分位。',
+    '   要点出**性质**而非罗列数字，例如「普跌」「分化」「放量杀跌」，',
+    '   并用 volume_ratio_20d 说明今天是放量还是缩量。',
+    '   ⚠️ 禁止写板块/行业结论（如「白酒板块上涨」）—— 本项目没有行业分类数据，',
+    '   写了就是编造。只能基于数字本身描述市场状态。',
     '',
-    '输出 schema：',
+    '2. 「选股解读」（picks_commentary）：2-4 句，讲清**我们的选股在大盘里的表现**。',
+    '   核心是**相对表现**：用 beat_market_pct 说明多少只跑赢大盘，',
+    '   用 avg_day_pct_vs_market 说明超额收益。',
+    '   如果 beat_market_pct 高，要点出「在大盘 X% 的情况下仍跑赢」这个结论。',
+    '   ⚠️ 若 unpriced > 0（部分票停牌无当日行情），要说明分母只算有行情的票。',
+    '',
+    '3. 「亮点说明」（picks_highlight）：3 只票，每只一句**为什么值得注意**。',
+    '   必须基于 top_picks 里的真实数据（当日涨跌、评分、策略）。',
+    '   如果某只当日无涨跌（stale=true），就说明它停牌/无当日行情，不要编造涨跌。',
+    '',
+    '4. 「历史跟踪」（track_record）：1-2 句，说明**近期推荐的实际结果**。',
+    '   数据在 track_record 里（近 30 个交易日的已判定样本）。',
+    '   按 outcome_pct 符号算的命中率，不要按 exit_reason 分类 ——',
+    '   time（10日到期）出场是赢家的聚集地，分类统计会得出错误结论。',
+    '   ⚠️ 若命中率低于 50%，如实说，不要粉饰。',
+    '',
+    '5. 语气：客观、简洁、有洞察。不用感叹号，不用「值得关注」这类空话。',
+    '   ⚠️ 数据为空时该段输出空数组或空字符串，不要编造。',
+    '',
+    '输出严格 JSON，schema 如下：',
     '{',
     '  "date": "' + input.date + '",',
-    '  "intraday_nodes": [{"time": "HH:MM", "text": "一句话解读"}],',
-    '  "events": [{"date": "YYYY-MM-DD", "type": "类型", "detail": "一句话"}],',
-    '  "picks_highlight": [{"code": "...", "name": "...", "strategy": "...", "day_pct": 0.0, "reason": "为什么值得注意"}]',
+    '  "market_summary": "2-4 句市场解读",',
+    '  "picks_commentary": "2-4 句选股解读",',
+    '  "intraday_nodes": [],',
+    '  "events": [],',
+    '  "picks_highlight": [{"code": "...", "name": "...", "strategy": "...", "day_pct": 0.0, "reason": "为什么值得注意"}],',
+    '  "track_record": {"samples": 0, "hit_rate": 0.0, "avg_pct": 0.0, "note": "..."}',
     '}',
     '',
     '数据：',
@@ -71,6 +90,11 @@ export function validateBriefingOutput(output, expectedDate) {
   if (!Array.isArray(output.intraday_nodes)) return false
   if (!Array.isArray(output.events)) return false
   if (!Array.isArray(output.picks_highlight)) return false
+  // 新字段：**可选**。存在时校验类型，不存在不失败 ——
+  // 这样旧文件（只有 intraday_nodes/events/picks_highlight）仍然合法。
+  if (output.market_summary != null && typeof output.market_summary !== 'string') return false
+  if (output.picks_commentary != null && typeof output.picks_commentary !== 'string') return false
+  if (output.track_record != null && typeof output.track_record !== 'object') return false
   return true
 }
 

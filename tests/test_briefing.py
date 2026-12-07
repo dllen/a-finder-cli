@@ -410,3 +410,80 @@ class TestPicksInsight:
         mod, db = self._make_db(tmp_path, picks=[], prices=[])
         assert mod.extract_picks_insight(conn_ro(db), "2026-12-04") == {}
         assert mod.extract_track_record(conn_ro(db), "2026-12-04") == {}
+
+
+class TestBriefingInputWiring:
+    """新三块必须真的出现在 build_briefing_input() 的输出里。
+
+    ⚠️ 2026-12-06 实测漏过：extract_market_overview 等三个函数写好了，
+    但 build_briefing_input() 的 return dict 没加这三个键 ⇒
+    briefng-input.json 里没有它们，prompt 拿不到数据，
+    而所有单测都绿（因为它们直接调 extractor，没测整条链）。
+    这个 class 锁死「整条链通」。
+    """
+
+    def _make_db(self, tmp_path):
+        import sqlite3
+        db = tmp_path / "w.db"
+        conn = sqlite3.connect(db)
+        conn.execute(
+            "CREATE TABLE daily_prices (code TEXT, trade_date TEXT, close REAL, "
+            "volume REAL, amount REAL, pct_change REAL, adj_basis TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE daily_picks (date TEXT, rank INT, kind TEXT, code TEXT, "
+            "name TEXT, strategy TEXT, buy REAL, stop REAL, target REAL, score REAL)"
+        )
+        conn.execute(
+            "CREATE TABLE pick_outcomes (date TEXT, source TEXT, code TEXT, "
+            "strategy TEXT, name TEXT, kind TEXT, score REAL, buy REAL, stop REAL, "
+            "target REAL, exit_date TEXT, exit_price REAL, outcome_pct REAL, "
+            "win INT, labeled_at TEXT, exit_reason TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO daily_prices VALUES ('A','2026-12-04',10.0,100.0,100.0,2.0,'none')"
+        )
+        conn.execute(
+            "INSERT INTO daily_prices VALUES ('B','2026-12-04',10.0,100.0,100.0,-1.0,'none')"
+        )
+        conn.execute(
+            "INSERT INTO daily_picks VALUES "
+            "('2026-12-04',1,'买入信号','A','甲','回调买入',10.0,9.0,12.0,80.0)"
+        )
+        conn.execute(
+            "INSERT INTO pick_outcomes (date,source,code,strategy,name,kind,score,buy,"
+            "stop,target,exit_date,exit_price,outcome_pct,win,labeled_at,exit_reason) "
+            "VALUES ('2026-12-04','live','A','回调买入','甲','买入信号',80.0,10.0,9.0,12.0,"
+            "'2026-12-04',10.5,0.05,1,'2026-12-04','target')"
+        )
+        conn.commit()
+        conn.close()
+        return str(db)
+
+    def test_new_blocks_present_in_output(self, tmp_path):
+        """整条链：build_briefing_input() 的输出必须含三个新键。"""
+        mod = _load_script()
+        db = self._make_db(tmp_path)
+        result = mod.build_briefing_input(site_data=None, db_path=db)
+        for key in ("market_overview", "picks_insight", "track_record"):
+            assert key in result, f"briefing-input.json 缺 {key}（函数写了但没接进 return dict）"
+            assert isinstance(result[key], dict), f"{key} 应该是 dict"
+
+    def test_blocks_have_real_values_not_empty(self, tmp_path):
+        """三个块不是空结构 —— 有真实数据时必须算出值。"""
+        mod = _load_script()
+        db = self._make_db(tmp_path)
+        result = mod.build_briefing_input(site_data=None, db_path=db)
+        assert result["market_overview"].get("advancing") == 1
+        assert result["market_overview"].get("declining") == 1
+        assert result["picks_insight"].get("total") == 1
+        assert result["picks_insight"].get("priced") == 1
+        assert result["track_record"].get("samples") == 1
+
+    def test_degrades_when_db_missing(self, tmp_path):
+        """库里没有数据时降级为空结构，不抛异常。"""
+        mod = _load_script()
+        result = mod.build_briefing_input(site_data=None, db_path=None)
+        assert result["market_overview"] == {}
+        assert result["picks_insight"] == {}
+        assert result["track_record"] == {}
