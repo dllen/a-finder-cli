@@ -158,6 +158,38 @@
   font-weight: 500;
 }
 
+/* ---- 标签 / 涨跌配色 ----
+   2026-12-06：这些类原先定义在 etf-dashboard.css 里，随 ETF 模块下线被一并删除，
+   而 briefing.js 仍在用 ⇒ 简报页的「上涨空间」列失去红字、标签失去胶囊样式。
+   改名同时修回归 + 去掉 ETF 历史包袱。 */
+.briefing-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--space-xs);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-3);
+  border: 1px solid var(--color-rule-2);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+}
+.briefing-chip--ok {
+  color: var(--color-ok);
+  border-color: color-mix(in oklab, var(--color-ok) 40%, transparent);
+}
+
+/* A 股「涨红跌绿」：--color-up 已定义为 var(--color-bad)（红）。
+   ⚠️ 不要用 --color-ok 表达上涨 —— 那会让用户看到绿色涨停。 */
+.briefing-up { color: var(--color-up); }
+.briefing-down { color: var(--color-down); }
+.briefing-flat { color: var(--color-muted); }
+
+.briefing-source {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--color-rule);
+}
+
 /* ---- 空态 ---- */
 .briefing-empty {
   padding: var(--space-xl);

@@ -10,7 +10,7 @@ function $(id) { return document.getElementById(id); }
 
 function fmt(v, n) { return Number(v).toFixed(n == null ? 1 : n); }
 function signed(v, n) { const x = Number(v); return (x > 0 ? "+" : "") + fmt(x, n); }
-function pctClass(v) { return v > 0 ? "etf-up" : v < 0 ? "etf-down" : "etf-flat"; }
+function pctClass(v) { return v > 0 ? "briefing-up" : v < 0 ? "briefing-down" : "briefing-flat"; }
 
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 
@@ -78,7 +78,7 @@ function renderStockAdvice(data) {
       <td class="num">${fmt(s.stop, 2)}</td>
       <td class="num">${fmt(s.target, 2)}</td>
       <td class="num">${fmt(s.rr, 2)}</td>
-      <td class="num etf-up">+${fmt(s.upside_pct, 1)}%</td>
+      <td class="num briefing-up">+${fmt(s.upside_pct, 1)}%</td>
     </tr>`;
   }
   html += '</tbody></table></div>';
@@ -118,7 +118,7 @@ function renderCbAdvice(data) {
     html += '<h2 class="briefing-section__title">转债退出预警</h2>';
     html += '<div class="advice-table-wrap"><table class="advice-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>原因</th></tr></thead><tbody>';
     for (const a of alerts) {
-      html += `<tr><td class="advice-code">${a.code || ""}</td><td>${a.name || ""}</td><td class="etf-down">${a.type || ""}</td><td>${a.reason || ""}</td></tr>`;
+      html += `<tr><td class="advice-code">${a.code || ""}</td><td>${a.name || ""}</td><td class="briefing-down">${a.type || ""}</td><td>${a.reason || ""}</td></tr>`;
     }
     html += '</tbody></table></div>';
   }
@@ -153,7 +153,7 @@ async function loadBriefing(date) {
     }
     if (verEl) {
       verEl.textContent = isFallback ? "数据版" : "LLM 叙事版";
-      verEl.className = "etf-tag" + (isFallback ? "" : " etf-tag--ok");
+      verEl.className = "briefing-chip" + (isFallback ? "" : " briefing-chip--ok");
     }
     renderTimeline(data, isFallback);
     renderEvents(data);
@@ -178,7 +178,7 @@ async function init() {
         const dateEl = $("briefingDate");
         if (dateEl) dateEl.textContent = input.date;
         const verEl = $("briefingVersion");
-        if (verEl) { verEl.textContent = "数据版"; verEl.className = "etf-tag"; }
+        if (verEl) { verEl.textContent = "数据版"; verEl.className = "briefing-chip"; }
         renderTimeline(input, true);
         renderEvents(input);
         renderStockAdvice(input);
