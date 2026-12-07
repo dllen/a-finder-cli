@@ -321,6 +321,14 @@ async function init() {
   try {
     const datesResp = await fetchBriefingDates();
     const dates = datesResp.dates || [];
+    // 日期筛选：填选项 + 切换时重新加载
+    const sel = $("briefing-date");
+    if (sel) {
+      sel.innerHTML = "";
+      (datesResp.dates || []).forEach(d => sel.appendChild(new Option(d, d)));
+      if (datesResp.dates && datesResp.dates.length) sel.value = datesResp.dates[0];
+      sel.addEventListener("change", () => loadBriefing(sel.value));
+    }
     if (dates.length) {
       await loadBriefing(dates[0]);
     } else {

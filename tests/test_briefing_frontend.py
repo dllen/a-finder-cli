@@ -115,3 +115,28 @@ class TestBriefingRendering:
             start = js.index("function " + fn + "(")
             body = js[start:start + 4000]
             assert 'innerHTML = ""; return' in body, fn + " 未处理空数据"
+
+class TestBriefingDateFilter:
+    """简报页日期筛选（§6）。"""
+
+    def test_template_uses_date_filter_macro(self):
+        """模板必须 import 并使用 date_filter 宏。"""
+        html = (ROOT / "templates" / "briefing.html").read_text(encoding="utf-8")
+        assert "components/date_filter.html" in html, "未 import date_filter 宏"
+        assert "date_filter(" in html, "未调用 date_filter 宏"
+        assert "briefing-date" in html, "select id 未与 JS 一致"
+
+    def test_js_fills_options_and_handles_change(self):
+        """JS 必须填选项并监听 change。"""
+        js = (ROOT / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+        assert "briefing-date" in js, "JS 未引用 select id"
+        assert "addEventListener" in js and "change" in js, "JS 未监听 change 事件"
+
+    def test_does_not_modify_shared_date_filter_module(self):
+        """date-filter.js 是共享组件 —— 不该为了简报去改它。
+
+        它是自包含的（MutationObserver 自动增强 + 自动 dispatch change），
+        各页面照旧填选项即可。
+        """
+        js = (ROOT / "static" / "js" / "date-filter.js").read_text(encoding="utf-8")
+        assert "briefing" not in js, "不该在共享的 date-filter.js 里加简报专属逻辑"
