@@ -244,6 +244,61 @@ OBSOLETE_STATIC_FILES = ("js/etf-dashboard.js",
 `site/static/`，源文件删了**不会**让 `site/static/` 里的旧副本消失 ——
 不显式删就会在 gh-pages 上留一份 1 MB 的 echarts + 整页看板 JS。
 
+## ⚠️ 下线后「线上还能访问」要分三层查（2026-12-07 实证）
+
+删了仓库里的文件**不等于**用户访问不到了。三层各有一票否决权，排查必须按序：
+
+| 层 | 怎么查 | 已删干净的表现 |
+|---|---|---|
+| ① 本地 `site/` | `ls site/static/js/etf-dashboard.js` | 不存在（导出的清理逻辑负责） |
+| ② `gh-pages` 分支 | `git cat-file -e origin/gh-pages:<path>` | 报错（用 `OBSOLETE_*` 主动删过） |
+| ③ **Cloudflare 边缘缓存** | 见下面的 cache-bust 判据 | 裸 URL 与 `?cb=随机` **都** 404 |
+
+③ 最容易漏判 —— **CI/部署是对的，但边缘还在发旧文件**。
+2026-12-07 实测：etf 三个静态资源 ①② 都干净（gh-pages 已无、GitHub Pages CDN 404），
+但 `https://ycu.space/static/js/etf-dashboard.js` 仍返回 **200 + 46 KB 真内容**。
+
+### 判据：加随机参数能区分「缓存」与「没删掉」
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' \
+     https://ycu.space/static/js/etf-dashboard.js              # 200 ← 命中缓存
+curl -s -o /dev/null -w '%{http_code}\n' \
+     'https://ycu.space/static/js/etf-dashboard.js?cb=zz9x7'   # 404 ← 直连源站
+curl -sI https://ycu.space/static/js/etf-dashboard.js \
+     | grep -i cf-cache-status                                 # REVALIDATED
+curl -sI 'https://ycu.space/static/js/etf-dashboard.js?cb=zz9x7' \
+     | grep -i cf-cache-status                                 # BYPASS
+```
+
+- **裸 URL 200 而 `?cb=` 404 ⇒ 纯边缘缓存问题**，源站是对的，不要再改代码/重新部署。
+- 两者都 200 ⇒ 部署里真有这文件，回去查 ② 与 `OBSOLETE_*`。
+- 注意 `cache-control: must-revalidate` **不代表**会及时清掉：实测超过 1 天仍在发。
+
+### 清理（需要 Cloudflare 凭据，本机当前没有）
+
+按代价从低到高：
+
+1. **Dashboard → Caching → Purge Cache → Purge by URL**（3 个 URL 即可），或 Purge Everything。
+2. **API**（需要 token 带 `Cache Purge` 权限）：
+   ```bash
+   curl -X POST "https://api.cloudflare.com/client/v4/zones/$ZONE_ID/purge_cache" \
+     -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' \
+     --data '{"files":["https://ycu.space/static/js/etf-dashboard.js", ...]}'
+   ```
+3. **等到自然过期** —— 不可靠（`must-revalidate` 实测 >1 天未清）。
+
+⚠️ **本机做不了这件事**：没装 wrangler、无 `CLOUDFLARE_*` 环境变量、
+无 `~/.wrangler` 凭据，且原 OAuth token 已于 2026-11-09 过期。
+`deploy-worker.yml` 用的是 GitHub Secrets 里的 `CLOUDFLARE_API_TOKEN`
+（仅 Workers Scripts + D1 权限，**不含 Cache Purge**），拿不到也用不了。
+
+### 影响面
+
+**纯外观**：这 3 个文件已无任何页面引用（`etf.html` 本身是 404），
+多出的 1.1 MB 只是一次多余的 CDN 命中。不影响任何功能，
+也不需要为了它重新部署站点。
+
 ## 恢复时按这个反向加回来
 
 1. 从 git 恢复上个提交之前的 `templates/etf.html` / `static/js/etf-dashboard.js` /
