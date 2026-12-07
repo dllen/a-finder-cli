@@ -368,6 +368,32 @@ ETF 下线后简报曾只剩买卖建议表（而这两块在 `/` 与 `/cb` 页�
 **核心叙事**（2026-12-04 实测）：大盘 −1.87%、207 家下跌 / 91 家上涨，
 而选股榜 17 只有效样本中 **16 只跑赢大盘（94.1%）、15 只上涨（88.2%）**。
 
+### 策略证据层（2026-12-07 加）
+
+`picks_insight.strategy_mix` 从「有数据但前端从不渲染」改为**渲染成表**，并接入
+凯利口径的历史证据。每项 9 个字段：`strategy` / `count` / `avg_score` / `hist_n` /
+`hist_win_rate` / `expectancy_pct` / `stable` / `enough_samples` / `implied_stop_pct`。
+
+⚠️ **`f*` 故意不进 payload**。当前 `b`/`l` 只有 2.5%-10.5%，凯利给的理论仓位会到
+**1756%**（实测 RSI超卖 f\*=17.563），印在简报上一定会被误读成「满仓」。要展示的是
+「证据质量 + 建议止损」，不是理论仓位。有测试断言 payload 不含 `f_star`。
+
+⚠️ **两个门槛不能合并**：`HIST_MIN_SAMPLES`(30) 管 `hist_win_rate` 是否为 None，
+`KELLY_MIN_SAMPLES`(150) 管 `enough_samples`。「胜率能给但期望不可信」是常见状态
+（实测 RSI超卖 n=83 就是这样，前端会标「样本少」）。
+
+⚠️ **`implied_stop is None` ⇔ 负期望**（17/17 逐策略核对零例外），所以
+「建议止损 = —」就是「负期望，不宜开仓」，不需要额外字段来解释。
+
+⚠️ **历史统计以 `kelly.kelly_params()` 为唯一来源**，不要在 `_strategy_mix` 里另写
+SQL 算胜率（实测 `hist_n == kelly.n`、`hist_win_rate == round(p*100,1)` 完全等价，
+重复实现只会让两处数字悄悄漂移）。
+
+⚠️ **`generate_briefing_input.py` 现在 import 了 `kelly`，所以必须有 `sys.path` 兜底**。
+以脚本方式运行（CI 就是这么调的）时 `sys.path[0]` 是 `scripts/`，仓库根不在路径上 ⇒
+`ModuleNotFoundError`。本机 `.venv` 是 uv 建的会把项目根塞进 `sys.path`，
+**pytest 全绿也测不出来**（见「坑 D」）。
+
 ### ⚠️ 三个易错点（改这块前必读）
 
 1. **停牌股必须排除**。12-04 有 3 只票的最新行情停在 11-27（停牌/退市，其中
