@@ -293,11 +293,30 @@ curl -sI 'https://ycu.space/static/js/etf-dashboard.js?cb=zz9x7' \
 `deploy-worker.yml` 用的是 GitHub Secrets 里的 `CLOUDFLARE_API_TOKEN`
 （仅 Workers Scripts + D1 权限，**不含 Cache Purge**），拿不到也用不了。
 
-### 影响面
+### 影响面（**不只是静态文件** —— 页面本身也在线）
 
-**纯外观**：这 3 个文件已无任何页面引用（`etf.html` 本身是 404），
-多出的 1.1 MB 只是一次多余的 CDN 命中。不影响任何功能，
-也不需要为了它重新部署站点。
+2026-12-07 全量扫描（bare / `?cb=` 双测），**5 个 URL 仍返回 200**，源站全部 404：
+
+| URL | 这是什么 | 严重度 |
+|---|---|---|
+| `/etf` | **ETF 看板页面本身**（12 KB，title「ETF 资金看板」） | ⚠️ **功能性** —— 用户仍能打开已下线页面 |
+| `/data/etf/islands.json` | 该页的数据源 | ⚠️ **功能性** —— 页面有数据，可能基本可用 |
+| `/static/js/etf-dashboard.js` | 页面脚本（46 KB） | 外观 |
+| `/static/css/etf-dashboard.css` | 页面样式 | 外观 |
+| `/static/vendor/echarts.min.js` | 图表库（1.1 MB） | 外观 |
+
+已正确 404 的（不必管）：`/etf.html`、`/plan`、`/portfolio`、`/decide`、
+`/data/holdings.json`、`/data/plan-dates.json`、`/data/etf/themes.json`、`/api/etf/*`。
+
+> ⚠️ **早前我说「纯外观、3 个静态文件」是低估了**。真正的问题是
+> `/etf` 页面 + `islands.json` 仍可访问 ⇒ **「下线 etf 模块」在用户视角并未完成**。
+> 排查下线类需求时**必须把页面 URL 和数据 JSON 一起扫**，只看 `static/` 会漏掉最要紧的。
+
+### 自然过期时间
+
+`/etf` 与 `islands.json` 的响应头：`cache-control: public, s-maxage=604800`（7 天）、
+实测 `age: 111542`（约 31 小时）⇒ **约 5.7 天后自动失效**，无需人工干预也能自愈。
+但在这之前页面一直可用，所以想立刻下线就得 purge。
 
 ## 恢复时按这个反向加回来
 
