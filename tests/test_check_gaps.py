@@ -228,3 +228,61 @@ class TestTodayIsTimeAware:
         assert [g["date"] for g in report["gaps"]] == [past.isoformat()]
 
 
+
+
+class TestBasisMixed:
+    """口径混用判据（2026-12-07 事故的回归锁）。
+
+    事故形态：一天 300 行，其中 182 行来自腾讯 qfq（amount/pct_change 全 0），
+    118 行来自东财 none。旧的 L1 判据只看行数，于是判定无缺口，
+    数据一路发布到线上，市场宽度被算成「185 家平盘、均幅 -0.23%」
+    （真实：13 家平盘、均幅 -0.30%）。
+    """
+
+    def _seed_basis(self, conn, date, basis, codes):
+        for c in codes:
+            conn.execute(
+                "INSERT INTO daily_prices (code, trade_date, open, close, high, low,"
+                " volume, amount, pct_change, adj_basis) VALUES (?,?,1,1,1,1,1,1,0,?)",
+                (c, date, basis))
+        conn.commit()
+
+    def test_flags_the_2026_12_07_shape(self, db):
+        """300 行全在，但 182 行 qfq、118 行 none ⇒ 必须报混口径。"""
+        path, conn = db
+        self._seed_basis(conn, "2026-12-07", "qfq", ["60%04d" % i for i in range(182)])
+        self._seed_basis(conn, "2026-12-07", "none", ["00%04d" % i for i in range(118)])
+        report = gaps_mod.find_gaps(path, days=1, min_codes=280,
+                                    today=gaps_mod.dt.date(2026, 12, 7),
+                                    include_today=True)
+        assert report["gaps"] == [], "300 行都在，不是行数缺口"
+        assert [b["date"] for b in report["basis_mixed"]] == ["2026-12-07"]
+        assert sorted(report["basis_mixed"][0]["bases"]) == ["none", "qfq"]
+
+    def test_uniform_basis_not_flagged(self, db):
+        """单一口径不报 —— 历史数据长期缺 amount，不能据此误报。"""
+        path, conn = db
+        self._seed_basis(conn, "2026-12-03", "none", ["60%04d" % i for i in range(300)])
+        report = gaps_mod.find_gaps(path, days=1, min_codes=280,
+                                    today=gaps_mod.dt.date(2026, 12, 3),
+                                    include_today=True)
+        assert report["basis_mixed"] == []
+
+    def test_basis_mixed_is_warning_not_failure_by_default(self, db):
+        """默认不影响退出码 —— 既有策略是「混口径不自动修、只报警」。"""
+        path, conn = db
+        self._seed_basis(conn, "2026-12-07", "qfq", ["60%04d" % i for i in range(200)])
+        self._seed_basis(conn, "2026-12-07", "none", ["00%04d" % i for i in range(100)])
+        rc = gaps_mod.main(["--db", path, "--days", "1",
+                            "--today", "2026-12-07", "--include-today"])
+        assert rc == 0, "混口径默认只告警，不该判红"
+
+    def test_fail_on_basis_mixed_flag(self, db):
+        """显式加 --fail-on-basis-mixed 才判红。"""
+        path, conn = db
+        self._seed_basis(conn, "2026-12-07", "qfq", ["60%04d" % i for i in range(200)])
+        self._seed_basis(conn, "2026-12-07", "none", ["00%04d" % i for i in range(100)])
+        rc = gaps_mod.main(["--db", path, "--days", "1",
+                            "--today", "2026-12-07", "--include-today",
+                            "--fail-on-basis-mixed"])
+        assert rc == 1

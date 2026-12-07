@@ -38,6 +38,19 @@ from typing import Dict, List, Optional
 DATA_READY_HOUR = 15
 DATA_READY_MINUTE = 30
 
+#: 单个交易日内允许出现的复权口径种类上限。
+#:
+#: ⚠️ 2026-12-07 事故：东财部分不可达 ⇒ 备源链退到腾讯 `qfq` ⇒ 300 行里 182 行
+#: 变成「有价格、无成交额」的空壳（amount/pct_change 全 0），而另外 118 行是东财
+#: `none`。于是同一天混了两种口径，市场宽度被算成「185 家平盘、均幅 −0.23%」，
+#: 真实值是「13 家平盘、均幅 −0.30%」——均幅被低估 2.5 倍，且这份数据一路发布到了线上。
+#:
+#: **旧的 L1 判据只看「有多少行」（>=280 只），完全看不见「行是空的」**。
+#: 实测该库 528 个交易日里只有 1 天混口径（2026-11-05），所以这条判据
+#: 误报率极低；相比之下「按 amount 是否为零」判断会因为历史数据长期缺 amount
+#: 而误报 219 天，不可用。
+MAX_BASIS_KINDS = 1
+
 
 def _beijing_now() -> dt.datetime:
     """当前**北京时间**。
@@ -112,20 +125,43 @@ def find_gaps(
             "WHERE trade_date >= ? GROUP BY trade_date",
             (start.isoformat(),),
         ).fetchall()
+        # 每天用到了哪些复权口径。列不存在（迁移之前的旧库）时降级为空，
+        # 只跳过这条判据、不让整个扫描失败。
+        try:
+            basis_rows = conn.execute(
+                "SELECT trade_date, adj_basis FROM daily_prices "
+                "WHERE trade_date >= ? GROUP BY trade_date, adj_basis",
+                (start.isoformat(),),
+            ).fetchall()
+        except sqlite3.Error:
+            basis_rows = []
     except sqlite3.Error as exc:
         raise RuntimeError(f"读取数据库失败: {exc}") from exc
     finally:
         conn.close()
 
     got = {d: n for d, n in rows}
+    bases: dict = {}
+    for d, b in basis_rows:
+        bases.setdefault(d, set()).add(b or "none")
+
     # 只关心最近 days 个交易日
     target = expected[-days:] if len(expected) > days else expected
     gaps = [{"date": d, "codes": got.get(d, 0)} for d in target if got.get(d, 0) < min_codes]
+    # 口径混用：**行数够但内容脏**的那种残缺（2026-12-07 事故）。
+    # 不算进 gaps —— 既有策略明确「混口径缺口故意不自动修」，所以它只是告警；
+    # 要不要判红由调用方的 --fail-on-basis-mixed 决定。
+    basis_mixed = [
+        {"date": d, "bases": sorted(bases[d])}
+        for d in target if len(bases.get(d, ())) > MAX_BASIS_KINDS
+    ]
     return {
         "checked": len(target),
         "min_codes": min_codes,
+        "max_basis_kinds": MAX_BASIS_KINDS,
         "gaps": gaps,
         "worst": min((g["codes"] for g in gaps), default=None),
+        "basis_mixed": basis_mixed,
     }
 
 
@@ -138,6 +174,8 @@ def main(argv=None) -> int:
     ap.add_argument("--today", default=None, help="基准日 YYYY-MM-DD（默认今天，测试用）")
     ap.add_argument("--include-today", action="store_true",
                     help="把当天也算进期望交易日（默认不算：当天行情收盘后才落地）")
+    ap.add_argument("--fail-on-basis-mixed", action="store_true",
+                    help="复权口径混用时也返回非 0（默认只告警：既有策略不自动修混口径）")
     args = ap.parse_args(argv)
 
     if not Path(args.db).exists():
@@ -151,6 +189,8 @@ def main(argv=None) -> int:
         print(f"::error::{exc}", file=sys.stderr)
         return 2
 
+    basis_mixed = report.get("basis_mixed") or []
+
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
@@ -161,7 +201,19 @@ def main(argv=None) -> int:
             print(f"❌ 发现 {len(report['gaps'])} 天不完整：")
             for g in report["gaps"]:
                 print(f"   {g['date']}: {g['codes']} 只")
+        # 口径混用单独一段：它**不是**「少数据」，而是「数据脏」，修法完全不同。
+        if basis_mixed:
+            print(f"⚠️  发现 {len(basis_mixed)} 天复权口径混用"
+                  f"（行数够但内容脏，市场宽度会算错）：")
+            for b in basis_mixed:
+                print(f"   {b['date']}: {', '.join(b['bases'])}")
+            print("   ↳ 修法：删掉非主流口径的行后用同口径重取，别直接补抓"
+                  "（补抓会继续混口径）。判红请加 --fail-on-basis-mixed。")
 
+    # 口径混用默认**不影响退出码** —— 既有策略是「混口径不自动修、只报警」，
+    # 让它判红会让 gap-heal 永远红（它修不了这种天数）。
+    if args.fail_on_basis_mixed and basis_mixed:
+        return 1
     return 0 if not report["gaps"] else 1
 
 
