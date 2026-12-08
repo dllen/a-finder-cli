@@ -10,10 +10,13 @@ from evolution import champion, labeling, service
 
 
 def _row(date, strategy, code, score, win, pct):
+    # exit_reason 必须给 —— 缺它该行不算「判定完」，
+    # 既不推进水位线也不进 judged_only（2026-12-08 修正）。
     return dict(date=date, source="replay", code=code, strategy=strategy, name=strategy,
                 kind="", score=score, buy=10.0, stop=9.0, target=12.0,
                 exit_date=date, exit_price=12.0 if win else 9.0,
-                outcome_pct=pct, win=win, labeled_at="t")
+                outcome_pct=pct, win=win, exit_reason="target" if win else "stop",
+                labeled_at="t")
 
 
 def _fake_rows(days=200):

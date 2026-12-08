@@ -29,10 +29,21 @@ def test_outcome_roundtrip_and_watermark(tmp_path):
     conn.commit()
     assert outcomes_watermark(conn, "replay") == ""  # 未判定不推进水位线
     judged = {**base, "date": "2026-08-02", "exit_date": "2026-08-12",
-              "exit_price": 12.0, "outcome_pct": 0.2, "win": 1}
+              "exit_price": 12.0, "outcome_pct": 0.2, "win": 1,
+              "exit_reason": "target"}
     upsert_pick_outcomes(conn, [judged])
     conn.commit()
     assert outcomes_watermark(conn, "replay") == "2026-08-02"
+    # ⚠️ win 有值但 exit_reason 为空 ⇒ **不算判定完**，不推进水位线，
+    # 也不进 judged_only（2026-12-08 修正：旧实现只看 win IS NOT NULL，
+    # 13,977 行旧格式数据因此污染了凯利统计）。
+    partial = {**base, "date": "2026-08-03", "exit_date": "2026-08-13",
+               "exit_price": 12.0, "outcome_pct": 0.2, "win": 1}
+    upsert_pick_outcomes(conn, [partial])
+    conn.commit()
+    assert outcomes_watermark(conn, "replay") == "2026-08-02", "缺 exit_reason 不该推进水位线"
+    assert [r["date"] for r in fetch_pick_outcomes(conn, source="replay", judged_only=True)] \
+        == ["2026-08-02"], "缺 exit_reason 的行不该进 judged_only"
     # 同键覆盖（INSERT OR REPLACE）
     judged["win"] = 0
     judged["outcome_pct"] = -0.05

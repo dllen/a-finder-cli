@@ -1379,7 +1379,12 @@ def fetch_pick_outcomes(conn: sqlite3.Connection, source: Optional[str] = None,
         conds.append("source = ?")
         args.append(source)
     if judged_only:
-        conds.append("win IS NOT NULL")
+        # ⚠️ 必须同时要求 exit_reason（2026-12-08 修正）。
+        # 只看 win IS NOT NULL 会把「未判定完」的样本放进来 ——
+        # 实测库里有 13,977 行（win/outcome_pct 有值但 exit_reason 为空，
+        # 是 2026-10-25 用旧格式批量写入的），它们占了凯利样本的 70%，
+        # 导致正期望策略在干净数据上变成负期望（动量突破 +0.80% → −1.63%）。
+        conds.append("win IS NOT NULL AND exit_reason IS NOT NULL")
     if conds:
         sql += " WHERE " + " AND ".join(conds)
     sql += " ORDER BY date, strategy, code"
@@ -1389,8 +1394,21 @@ def fetch_pick_outcomes(conn: sqlite3.Connection, source: Optional[str] = None,
 
 
 def outcomes_watermark(conn: sqlite3.Connection, source: str) -> str:
+    """已判定样本的水位线（该 source 下最后一天「真正判定完」的日期）。
+
+    ⚠️ **判据必须是 `exit_reason IS NOT NULL`**（2026-12-08 修正）。
+    原实现只看 `win IS NOT NULL` ⇒ 2026-10-25 那次用旧格式批量写入的
+    **13,977 行**（`win`/`outcome_pct` 有值但 `exit_reason` 为空、实际未判定完）
+    被算作水位线 ⇒ 此后 `evolve` 的 `INSERT OR REPLACE` 只覆盖 `date > since`，
+    **这批脏行永远不会被重跑** ⇒ 永久污染凯利统计（实测动量突破的期望从
+    +0.80% 变成 −1.63%）。
+
+    ⇒ 水位线只认「出场依据齐全」的样本，未判定的行不参与。
+    """
     row = conn.execute(
-        "SELECT MAX(date) FROM pick_outcomes WHERE source = ? AND win IS NOT NULL", (source,)
+        "SELECT MAX(date) FROM pick_outcomes "
+        "WHERE source = ? AND win IS NOT NULL AND exit_reason IS NOT NULL",
+        (source,),
     ).fetchone()
     return row[0] or ""
 
