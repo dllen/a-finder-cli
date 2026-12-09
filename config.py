@@ -77,3 +77,15 @@ KELLY_STOP_OVERRIDE = False     # 是否用凯利反推的止损覆盖名义止�
 KELLY_CONSERVATIVE = False      # 是否启用保守校正（默认关，见上方注释）
 KELLY_UNSTABLE_PENALTY = 0.5    # 不稳定策略的配额降权系数
 KELLY_MIN_HALF_SPLIT = 40       # 前后半段切分所需最小样本量
+
+# === 凯利驱动止损与仓位（2026-12-08 设计，12-09 实施）===
+# 口径见 docs/superpowers/specs/2026-12-08-kelly-driven-stop-and-sizing-design.md。
+# ⚠️ KELLY_STOP_OVERRIDE 与 KELLY_RISK_BUDGET **必须同时改** ——
+#    单独打开会让所有生产计划的止损变成凯利口径，而仓位仍是旧的槽位比例
+#    ⇒ 止损变窄而仓位不变 ⇒ 单笔风险反而放大。
+KELLY_RISK_BUDGET = 0.004       # 单笔风险预算（占总资金）；仓位 = 预算 / 止损宽度
+# ⚠️ Wilson 收缩默认**不参与仓位**（shrink_gate=False）。实测两种用法都不可用：
+#    当否决门太激进（把 7 个正期望策略里的 3 个翻成负期望）；
+#    当仓位缩放因子时 E_shr/E 分母趋零 ⇒ 系数剧烈跳变、不可复现。
+#    小样本过度自信改由「样本量门槛 n<150 ⇒ 仓位 0」承担。
+KELLY_SHRINK_WIN_RATE = False   # 保留开关（供将来更稳的用法），当前关闭

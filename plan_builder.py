@@ -130,12 +130,18 @@ def _row_from_db(r: Dict[str, Any]) -> PlanRow:
     )
 
 
-def _kelly_params_by_strategy(db_path: str) -> Optional[Dict[str, Dict[str, Any]]]:
-    """按策略算凯利反推止损，供 _build_buy_rows 参考/覆盖。
+def _kelly_params_by_strategy(db_path: str) -> Optional[Dict[str, Any]]:
+    """按策略算凯利参数，供 _build_buy_rows 决定止损与仓位。
 
     只在 config.KELLY_STOP_OVERRIDE=True 时才真去查库与计算 ——
     默认（False）返回 None，保证计划生成路径**零额外开销、零行为变化**。
     任何异常都降级为 None（凯利不得阻断计划生成）。
+
+    ⚠️ 返回**完整的 KellyParams**（不是只有 implied_stop）——
+    kelly_sizing.decide_sizing 需要 n / expectancy / implied_stop 才能区分
+    「负期望」与「样本不足」两种仓位归零情形。
+    KellyParams 是 frozen dataclass，**不能 JSON 序列化** ⇒
+    只在本进程内传递，绝不出库。
     """
     if not config.KELLY_STOP_OVERRIDE:
         return None
@@ -149,9 +155,55 @@ def _kelly_params_by_strategy(db_path: str) -> Optional[Dict[str, Dict[str, Any]
         finally:
             conn.close()
         kp = kelly_params(rows, KellyConfig())
-        return {name: {"implied_stop": p.implied_stop} for name, p in kp.items()}
+        return dict(kp)
     except Exception:
         return None
+
+
+def _decide_sizing_for(strategy_name: str,
+                         kelly_params_by_strategy: Optional[Dict[str, Any]],
+                         fallback_stop: Optional[float] = None,
+                         fallback_position: Optional[float] = None):
+    """凯利口径的止损宽度 + 仓位决策（委托 kelly_sizing.decide_sizing）。
+
+    凯利不可用时（KELLY_STOP_OVERRIDE=False 或查库失败）返回 source="fallback"，
+    止损与仓位都用 risk_manager 的兜底值 ⇒ 行为与凯利上线前完全一致。
+
+    ⚠️ 任何异常都降级为 fallback —— 凯利不得阻断计划生成。
+    """
+    # ⚠️ KELLY_STOP_OVERRIDE=False 时**仓位不走凯利口径** ——
+    # 否则「凯利数据已传入但开关关着」会让仓位口径与开关语义打架。
+    # 但**凯利反推的止损宽度仍然计算并记录**（观察字段，与开关无关）——
+    # 旧行为就是这样（implied_stop_pct 一直记参考值），别改掉。
+    if not config.KELLY_STOP_OVERRIDE:
+        from kelly_sizing import SizingDecision
+
+        kelly_stop = None
+        if kelly_params_by_strategy:
+            entry = kelly_params_by_strategy.get(strategy_name)
+            if entry is not None:
+                kelly_stop = getattr(entry, "implied_stop", None)
+        return SizingDecision(strategy_name, fallback_stop,
+                               fallback_position or 0.0,
+                               config.KELLY_RISK_BUDGET,
+                               "fallback", "凯利开关关闭，沿用兜底",
+                               kelly_stop=kelly_stop)
+
+    try:
+        from kelly_sizing import SizingConfig, decide_sizing
+
+        cfg = SizingConfig(risk_budget=config.KELLY_RISK_BUDGET,
+                            shrink_win_rate=config.KELLY_SHRINK_WIN_RATE)
+        return decide_sizing(kelly_params_by_strategy or {}, strategy_name, cfg,
+                             fallback_stop=fallback_stop,
+                             fallback_position=fallback_position)
+    except Exception:
+        from kelly_sizing import SizingDecision
+
+        return SizingDecision(strategy_name, fallback_stop,
+                               fallback_position or 0.0,
+                               config.KELLY_RISK_BUDGET,
+                               "fallback", "凯利决策不可用，沿用兜底")
 
 
 def _read_open_positions(conn, *, portfolio: str = "default") -> List[Dict[str, Any]]:
@@ -210,15 +262,20 @@ def _build_buy_rows(
     max_positions: int = 8,
     max_total: float = 0.95,
     current_open_count: int = 0,
-    kelly_params_by_strategy: Optional[Dict[str, Dict[str, Any]]] = None,
+    kelly_params_by_strategy: Optional[Dict[str, Any]] = None,
 ) -> List[PlanRow]:
     """Convert top-scored daily_picks into PlanRow(action='buy').
 
-    kelly_params_by_strategy: 策略名 -> {"implied_stop": 止损幅度小数}。
+    kelly_params_by_strategy: 策略名 -> KellyParams（完整对象）。
     凯利反推的止损**仅作参考**，记在 rationale.implied_stop_pct；
     只有 config.KELLY_STOP_OVERRIDE=True 时才真正覆盖名义止损（默认 False，
     因为本系统单笔边缘很小，p/b 的估计不足以为改动止损背书）。
     见 docs/superpowers/specs/2026-12-06-generalized-kelly-formula-design.md §4.2。
+
+    ⚠️ 仓位口径（2026-12-08 设计，spec §5）：
+    凯利不可用时 size_pct = per_slot（与凯利上线前**完全一致**）；
+    凯利可用时 size_pct = 风险预算 / 止损宽度（单笔风险恒定）；
+    负期望或样本不足的策略 size_pct = 0（不建仓，但止损仍记录为观察字段）。
 
     Diversification:
       - sort picks by score desc, keep top `max_positions`
@@ -257,15 +314,37 @@ def _build_buy_rows(
         # implied_stop 越大表示「要让凯利仓位等于风险预算，止损该设得更宽」，
         # 不是「建议收紧」。负期望策略的 implied_stop 为 None（不覆盖）。
         strategy_name = str(p.get("strategy") or "")
-        kelly_info = (kelly_params_by_strategy or {}).get(strategy_name) or {}
-        implied_stop = kelly_info.get("implied_stop")
+
+        # 凯利口径的止损 + 仓位（2026-12-08 设计）。
+        # 兜底值必须在**循环体内**取 —— risk_manager.get_config 按每只票的
+        # 市场状态与信号强度给不同的兜底，不能在 helper 里统一取。
+        sizing = _decide_sizing_for(
+            strategy_name,
+            kelly_params_by_strategy,
+            fallback_stop=abs(cfg.stop_loss_pct),
+            fallback_position=cfg.position_size,
+        )
+        # implied_stop_pct 记**凯利口径的**止损宽度（可能为 None）；
+        # kelly_stop_width_pct 记**实际用于止损的**宽度（凯利不可用时是兜底值）。
+        # ⚠️ 两者不能混：旧字段语义是「凯利反推值」，兜底值塞进去会让
+        # 「凯利不可用」看起来像「凯利给了个 8%」。
+        implied_stop = sizing.kelly_stop
         overridden = bool(implied_stop is not None and config.KELLY_STOP_OVERRIDE)
         if overridden:
             stop = round(plan_price * (1.0 - float(implied_stop)), 4)
 
         risk = plan_price - stop
         rr = (tp - plan_price) / risk if risk > 0 else 0.0
-        size_pct = per_slot
+
+        # 仓位：凯利口径（止损宽 => 仓位小 => 单笔风险恒等于风险预算）。
+        # 凯利口径**不走** risk_manager 的信号强度调整
+        # （position_size * (0.5 + strength*0.5)）—— 仓位 = 预算/止损宽度是确定值。
+        if sizing.source == "kelly" and sizing.position_pct:
+            size_pct = sizing.position_pct
+        elif sizing.source in ("negative_expectancy", "sample_insufficient"):
+            size_pct = 0.0
+        else:
+            size_pct = per_slot      # 兜底：与凯利上线前完全一致
         shares = size_shares(capital, size_pct, plan_price)
         if shares <= 0:
             continue  # price too high for 1 lot at this slot budget
@@ -287,6 +366,10 @@ def _build_buy_rows(
                 "strategy": p.get("strategy"),
                 "implied_stop_pct": implied_stop,
                 "kelly_stop_overridden": overridden,
+                "kelly_sizing_source": sizing.source,
+                "kelly_stop_width_pct": sizing.stop_width,
+                "kelly_position_pct": size_pct,
+                "kelly_reason": sizing.reason,
             },
             status="ok",
             reason="",

@@ -25,12 +25,19 @@ class SizingConfig:
 @dataclass(frozen=True)
 class SizingDecision:
     strategy: str
-    stop_width: Optional[float]      # 小数，0.0888 = 8.88%
+    stop_width: Optional[float]      # 小数，0.0888 = 8.88%（**实际用于止损**的宽度）
     position_pct: Optional[float]    # 小数，0.131 = 13.1%
     risk_budget: float
     source: str                      # kelly / sample_insufficient /
                                      # negative_expectancy / fallback
     reason: str
+    kelly_stop: Optional[float] = None   # 凯利反推的止损宽度；凯利不可用时 None
+
+    # ⚠️ stop_width 与 kelly_stop 的区别（别混）：
+    #   kelly_stop  = 凯利口径算出来的止损宽度（负期望策略为 None）
+    #   stop_width  = **实际用于止损价**的宽度 —— 凯利不可用时是市场状态兜底值
+    # 「凯利不可用」时 stop_width 有值但 kelly_stop 是 None；
+    # 把兜底值当凯利值记录会让「凯利没数据」看起来像「凯利给了个 8%」。
 
 
 def wilson_lower_bound(wins: int, n: int, z: float = 1.96) -> float:
@@ -95,32 +102,38 @@ def decide_sizing(params: Dict[str, KellyParams], strategy: str,
         negative = p is not None and p.expectancy <= 0
         if fallback_stop is None:
             return SizingDecision(strategy, None, 0.0, cfg.risk_budget,
-                                  "fallback", "凯利数据不可用且无兜底值，不建仓")
+                                  "fallback", "凯利数据不可用且无兜底值，不建仓",
+                                  kelly_stop=None)
         if negative:
             # 负期望 => 仓位 0（规格 §5）。兜底**只用来填止损**（观察字段），
             # 不用来定仓位 —— 否则「负期望却照买」就失去了禁用意义。
             return SizingDecision(strategy, fallback_stop, 0.0, cfg.risk_budget,
-                                  "negative_expectancy", "负期望策略，不宜开仓")
+                                  "negative_expectancy", "负期望策略，不宜开仓",
+                                  kelly_stop=None)
         return SizingDecision(
             strategy, fallback_stop,
             fallback_position if fallback_position is not None else 0.0,
             cfg.risk_budget, "fallback", "凯利数据不可用，沿用兜底",
+            kelly_stop=None,
         )
 
     stop_width = p.implied_stop
     if p.n < cfg.min_samples:
         return SizingDecision(strategy, stop_width, 0.0, cfg.risk_budget,
                               "sample_insufficient",
-                              "样本量不足 %d < %d，先观察" % (p.n, cfg.min_samples))
+                              "样本量不足 %d < %d，先观察" % (p.n, cfg.min_samples),
+                              kelly_stop=stop_width)
 
     if cfg.shrink_gate and shrunk_expectancy(p) <= 0:
         return SizingDecision(strategy, stop_width, 0.0, cfg.risk_budget,
                               "negative_expectancy",
-                              "收缩后期望非正，不宜开仓")
+                              "收缩后期望非正，不宜开仓",
+                              kelly_stop=stop_width)
     if p.expectancy <= 0:
         return SizingDecision(strategy, stop_width, 0.0, cfg.risk_budget,
                               "negative_expectancy",
-                              "期望非正，不宜开仓")
+                              "期望非正，不宜开仓",
+                              kelly_stop=stop_width)
 
     # 仓位 = 风险预算 / 止损宽度（规格 §4.2）
     # ⚠️ 绝不改成 f* 的函数：f* 在本系统量级失真（实测 RSI超卖 f*=17.2），
@@ -129,4 +142,5 @@ def decide_sizing(params: Dict[str, KellyParams], strategy: str,
     position = min(position, cfg.max_position)
     return SizingDecision(strategy, stop_width, position, cfg.risk_budget,
                           "kelly", "凯利反推：止损 %.2f%%，仓位 %.2f%%" % (
-                              stop_width * 100, position * 100))
+                              stop_width * 100, position * 100),
+                          kelly_stop=stop_width)
