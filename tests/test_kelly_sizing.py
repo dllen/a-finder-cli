@@ -79,6 +79,50 @@ class TestDecisionTable:
         assert d.source == "fallback"
 
 
+class TestStrategyNameVariants:
+    """变体策略名（如「量价齐升（35次）」）必须命中同一个凯利统计。
+
+    ⚠️ 不归一化的后果很隐蔽：变体名查不到 => 走 fallback =>
+    **负期望策略的变体绕过了「仓位 0」的禁令**，仍按旧槽位比例建仓。
+    实测（2026-12-09）今日榜上 3 个变体名全部走了 fallback。
+    """
+
+    def test_normalize_strips_trade_count_suffix(self):
+        from kelly_sizing import normalize_strategy
+        assert normalize_strategy("量价齐升（35次）") == "量价齐升"
+        assert normalize_strategy("KDJ低位金叉（8次）") == "KDJ低位金叉"
+
+    def test_normalize_keeps_plain_name(self):
+        from kelly_sizing import normalize_strategy
+        assert normalize_strategy("回调买入") == "回调买入"
+
+    def test_variant_of_negative_strategy_is_banned(self):
+        """负期望策略的变体名同样仓位 0（不能绕过禁令）。"""
+        cfg = SizingConfig(risk_budget=0.004)
+        params = {"量价齐升": _params(strategy="量价齐升", n=1000,
+                                       implied_stop=None, expectancy=-0.0016)}
+        d = decide_sizing(params, "量价齐升（35次）", cfg,
+                          fallback_stop=0.05, fallback_position=0.10)
+        assert d.position_pct == 0.0
+        assert d.source == "negative_expectancy"
+
+    def test_variant_of_kelly_strategy_uses_kelly_sizing(self):
+        """正期望策略的变体名照样走凯利口径（不是 fallback）。"""
+        cfg = SizingConfig(risk_budget=0.004)
+        params = {"回调买入": _params(strategy="回调买入", n=1000,
+                                       implied_stop=0.0481, expectancy=0.0022)}
+        d = decide_sizing(params, "回调买入（12次）", cfg)
+        assert d.source == "kelly"
+        assert d.position_pct == pytest.approx(0.004 / 0.0481)
+
+    def test_unknown_name_still_falls_back(self):
+        """真正不存在的策略名仍走 fallback（不猜）。"""
+        cfg = SizingConfig(risk_budget=0.004)
+        d = decide_sizing({}, "完全不存在的策略", cfg,
+                          fallback_stop=0.05, fallback_position=0.10)
+        assert d.source == "fallback"
+
+
 class TestWilson:
     def test_lower_bound_below_point_estimate(self):
         assert wilson_lower_bound(450, 1000) < 0.45

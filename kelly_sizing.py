@@ -7,6 +7,7 @@
 凯利理论仓位会到 1721%（RSI超卖 f*=17.21），印出来必被误读成「满仓」。
 仓位改由「风险预算 / 止损宽度」得出 => 与 f* 的量级无关。
 """
+import re
 from dataclasses import dataclass
 from typing import Dict, Optional
 
@@ -69,6 +70,40 @@ def shrunk_expectancy(p: KellyParams, z: float = 1.96) -> float:
     return ps * p.b - (1.0 - ps) * p.l
 
 
+def normalize_strategy(name: Optional[str]) -> Optional[str]:
+    """把策略名的**变体标记**去掉，还原成凯利统计里的基础策略名。
+
+    ⚠️ 为什么需要这个（2026-12-09 实测发现）：
+    pick_history.build_top_winrate_picks 会给策略名加交易次数后缀 ——
+    「量价齐升（35次）」、「KDJ低位金叉（8次）」。
+    这些**不是新策略**，只是同一个策略的另一种榜单位置。
+
+    不做归一化的后果很隐蔽：变体名在凯利统计里查不到 ⇒ 走 fallback ⇒
+    **负期望策略的变体绕过了「仓位 0」的禁令**，仍按旧槽位比例建仓。
+    实测今日榜上 3 个变体名全部走了 fallback，其中 2 个是负期望策略。
+
+    只剥离末尾的「（...次）」，不动其它内容（策略名本身可能含括号）。
+    """
+    if not name:
+        return None
+    s = str(name).strip()
+    m = re.match(r"^(.*)（[^（）]*次）$", s)
+    return m.group(1).strip() if m else s
+
+
+def _lookup(params: Dict[str, KellyParams], strategy: str) -> Optional[KellyParams]:
+    """按策略名取凯利参数；先精确匹配，再试归一化后的基础名。"""
+    if not params:
+        return None
+    hit = params.get(strategy)
+    if hit is not None:
+        return hit
+    base = normalize_strategy(strategy)
+    if base and base != strategy:
+        return params.get(base)
+    return None
+
+
 def decide_sizing(params: Dict[str, KellyParams], strategy: str,
                   cfg: SizingConfig,
                   fallback_stop: Optional[float] = None,
@@ -97,7 +132,7 @@ def decide_sizing(params: Dict[str, KellyParams], strategy: str,
     收缩本想解决的「小样本过度自信」改由**样本量门槛**（n<150 ⇒ 仓位 0）承担，
     那条判据更稳健且已在用。
     """
-    p = params.get(strategy)
+    p = _lookup(params, strategy)
     if p is None or p.implied_stop is None:
         negative = p is not None and p.expectancy <= 0
         if fallback_stop is None:

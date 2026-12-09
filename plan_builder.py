@@ -180,7 +180,12 @@ def _decide_sizing_for(strategy_name: str,
 
         kelly_stop = None
         if kelly_params_by_strategy:
-            entry = kelly_params_by_strategy.get(strategy_name)
+            # ⚠️ 用 kelly_sizing._lookup（带变体名归一化）——
+            # 「量价齐升（35次）」这类变体名在凯利统计里查不到，
+            # 直接 .get() 会静默返回 None（变体因此绕过凯利口径）。
+            from kelly_sizing import _lookup
+
+            entry = _lookup(kelly_params_by_strategy, strategy_name)
             if entry is not None:
                 kelly_stop = getattr(entry, "implied_stop", None)
         return SizingDecision(strategy_name, fallback_stop,
