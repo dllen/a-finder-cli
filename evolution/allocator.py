@@ -24,9 +24,11 @@ class KellyGate:
 
     stable          前后半段 E 同号（kelly._is_stable）
     enough_samples  n >= KellyConfig.min_samples（默认 150）
+    negative_expectancy  E <= 0（<=> implied_stop is None）=> 不宜开仓
     """
     stable: bool
     enough_samples: bool
+    negative_expectancy: bool = False
 
 
 @dataclass
@@ -89,9 +91,11 @@ def next_config(stats: Dict[str, "object"], ratios: Dict[str, float],
 
     kelly_gate（可选）：策略名 -> KellyGate，由 kelly.kelly_params() 汇总。
     不传（或传空 dict）时行为与原来完全一致（向后兼容）。
-    传入时叠加两层凯利修正（**不新增去留门槛**，只调配额与权重）：
+    传入时叠加三层凯利修正（**不新增去留门槛**，只调配额与权重）：
       - 样本不足（enough_samples=False）的在册策略配额归零，
         但**仍留在 active 里**（保持可观测性，样本可能随时间补足）；
+      - 负期望（negative_expectancy=True）的策略配额归零，
+        同样**保留在 active 里**（凯利样本会随时间变化，策略可能翻身）；
       - 不稳定（stable=False）的策略配额乘 KELLY_UNSTABLE_PENALTY（默认 0.5）。
 
     ⚠️ 现有的 expectancy <= 0 / win_rate < 0.35 硬剔除逻辑**保持不变**
@@ -125,10 +129,18 @@ def next_config(stats: Dict[str, "object"], ratios: Dict[str, float],
     # 注意：这里只调整「谁进 positive 分配池」与「权重」，**不新增去留门槛** ——
     # 上面基于 expectancy / win_rate 的 off 判定保持不变。
     thin: List[str] = []
+    negative: List[str] = []
     if kelly_gate:
         thin = [name for name in positive
                 if name in kelly_gate and not kelly_gate[name].enough_samples]
         for name in thin:
+            positive.remove(name)
+        # 负期望策略不进分配池（凯利口径：E<=0 => 不宜开仓）。
+        # ⚠️ **只移出 positive（分配池），不从 active 移除** ——
+        # 与「样本不足只移出 positive、保留 active 以便复活」的处理一致。
+        negative = [name for name in positive
+                    if name in kelly_gate and kelly_gate[name].negative_expectancy]
+        for name in negative:
             positive.remove(name)
 
     budget = EVOLVE_BUDGET
@@ -152,7 +164,9 @@ def next_config(stats: Dict[str, "object"], ratios: Dict[str, float],
     sig_new.update(trial_map)
     sig_new = {k: round(v, 4) for k, v in sig_new.items()}
     # thin（样本不足）配额为 0，但**保留在 active** 里以便继续观测与将来复活
-    new_active = sorted(set(positive) | set(trial) | set(thin))
+    # negative（负期望）同样配额为 0 并**保留在 active** —— 与 thin 同处理，
+    # 理由相同：凯利样本会随时间变化，负期望策略可能翻身。
+    new_active = sorted(set(positive) | set(trial) | set(thin) | set(negative))
 
     cur_sig = {name: float(ratios.get(name, 0.0)) for name in universe}
     l1 = sum(abs(sig_new.get(n, 0.0) - cur_sig.get(n, 0.0)) for n in universe)

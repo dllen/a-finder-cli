@@ -123,6 +123,62 @@ class TestKellyGate:
         import config
         assert config.KELLY_UNSTABLE_PENALTY == 0.5
 
+
+class TestNegativeExpectancyGate:
+    """负期望策略不进分配池（12-08 设计，spec §5 / §5.1）。
+
+    当前 10 个负期望策略占凯利样本的 39% —— 不禁掉它们仍会被选股选中
+    并按系统默认仓位买入。这是「凯利驱动」最实质的行为改变。
+    """
+
+    def test_gate_flag_set_for_negative_expectancy(self):
+        rows = _rows("NEG", -1, 200)
+        kp = kelly_params(rows, KellyConfig())
+        assert kp["NEG"].expectancy <= 0
+        gate = {"NEG": KellyGate(stable=kp["NEG"].stable,
+                                 enough_samples=kp["NEG"].enough_samples,
+                                 negative_expectancy=True)}
+        assert gate["NEG"].negative_expectancy is True
+
+    def test_negative_expectancy_gets_zero_quota(self):
+        """负期望策略配额归零。"""
+        gate = {"NEG": KellyGate(stable=True, enough_samples=True,
+                                 negative_expectancy=True)}
+        stats = {"NEG": _s(600, 0.60, 0.05),
+                 "STABLE": _s(600, 0.60, 0.05)}
+        res = next_config(stats,
+                          {**DEFAULT_STRATEGY_RATIOS, "NEG": 0.10, "STABLE": 0.10},
+                          ["NEG", "STABLE"], ["NEG", "STABLE"],
+                          kelly_gate=gate)
+        assert isinstance(res, Challenger)
+        assert res.ratios["NEG"] == 0.0
+
+    def test_negative_expectancy_stays_active(self):
+        """负期望策略**不从 active 移除**（与样本不足同处理，可翻身复活）。"""
+        gate = {"NEG": KellyGate(stable=True, enough_samples=True,
+                                 negative_expectancy=True)}
+        stats = {"NEG": _s(600, 0.60, 0.05),
+                 "STABLE": _s(600, 0.60, 0.05)}
+        res = next_config(stats,
+                          {**DEFAULT_STRATEGY_RATIOS, "NEG": 0.10, "STABLE": 0.10},
+                          ["NEG", "STABLE"], ["NEG", "STABLE"],
+                          kelly_gate=gate)
+        assert isinstance(res, Challenger)
+        assert "NEG" in res.active, "负期望不应从 active 移除（保持可观测性）"
+
+    def test_default_flag_is_false(self):
+        """默认 False —— 不传新字段的老调用方行为不变。"""
+        g = KellyGate(stable=True, enough_samples=True)
+        assert g.negative_expectancy is False
+
+    def test_service_builds_flag_from_kelly_params(self):
+        """service._build_kelly_gate 必须真的填上这个字段。"""
+        from evolution.service import _build_kelly_gate
+        rows = _rows("NEG", -1, 200) + _rows("POS", 1, 200)
+        gate = _build_kelly_gate(rows)
+        assert gate["NEG"].negative_expectancy is True
+        assert gate["POS"].negative_expectancy is False
+
 class TestRunEvolveWiresKellyGate:
     def test_run_evolve_passes_kelly_gate(self, monkeypatch, tmp_path):
         """run_evolve 必须把凯利门禁传给 next_config。"""

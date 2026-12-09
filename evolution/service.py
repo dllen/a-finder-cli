@@ -21,7 +21,12 @@ def _build_kelly_gate(rows: List[Dict]) -> Dict[str, "KellyGate"]:
         from evolution.allocator import KellyGate
         from kelly import KellyConfig, kelly_params
         kp = kelly_params(rows, KellyConfig())
-        return {name: KellyGate(stable=p.stable, enough_samples=p.enough_samples)
+        # negative_expectancy: E <= 0（<=> implied_stop is None）=> 不宜开仓。
+        # ⚠️ 两个条件都判：implied_stop is None 只在 p/b 退化时也成立，
+        #    单看它会把「一次没赢」的策略误判成负期望。
+        return {name: KellyGate(stable=p.stable,
+                                enough_samples=p.enough_samples,
+                                negative_expectancy=(p.expectancy <= 0))
                 for name, p in kp.items()}
     except Exception:
         return {}
