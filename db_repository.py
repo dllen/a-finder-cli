@@ -4,7 +4,7 @@ import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from db_schema import ensure_schema
 from logger import get_logger
@@ -1447,3 +1447,110 @@ def mark_config_status(conn: sqlite3.Connection, version: int, status: str, reas
         "UPDATE strategy_config SET status = ?, reason = reason || ? WHERE version = ?",
         (status, " | " + reason if reason else "", version),
     )
+
+
+# ==== 市场状态日表（第二期：策略 x 市场状态 分层统计）====
+
+
+def upsert_market_regime(conn: sqlite3.Connection, rows: List[Dict]) -> int:
+    """写入市场状态日表。
+
+    rows 每项：{"date","regime","confidence","source"}。
+    ⚠️ **source 必须写对** —— 换数据源时历史层会变，
+    没有这一列就发现不了口径漂移。
+    """
+    if not rows:
+        return 0
+    now = dt.datetime.now().isoformat(timespec="seconds")
+    payload = [
+        (str(r["date"]), str(r["regime"]), float(r.get("confidence") or 0.0),
+         str(r.get("source") or "tencent_index"), now)
+        for r in rows
+    ]
+    conn.executemany(
+        "INSERT INTO market_regime_daily (date, regime, confidence, source, updated_at) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(date) DO UPDATE SET "
+        "regime=excluded.regime, confidence=excluded.confidence, "
+        "source=excluded.source, updated_at=excluded.updated_at",
+        payload,
+    )
+    return len(payload)
+
+
+def fetch_market_regime(conn: sqlite3.Connection,
+                        start: Optional[str] = None,
+                        end: Optional[str] = None) -> Dict[str, str]:
+    """读市场状态日表 => {date: regime}。
+
+    ⚠️ 表**不存在**时返回空 dict（而不是抛异常）——
+    分层统计据此判定「这层不可用」并整层退回策略层（规格 §8.4）。
+    """
+    try:
+        sql = "SELECT date, regime FROM market_regime_daily"
+        params: List[Any] = []
+        where = []
+        if start:
+            where.append("date >= ?")
+            params.append(start)
+        if end:
+            where.append("date <= ?")
+            params.append(end)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        return {r[0]: r[1] for r in conn.execute(sql, params).fetchall()}
+    except sqlite3.Error:
+        return {}
+
+
+def fetch_market_regime_detail(conn: sqlite3.Connection,
+                                start: Optional[str] = None,
+                                end: Optional[str] = None) -> Dict[str, Dict]:
+    """读市场状态日表 => {date: {regime, confidence, source}}。
+
+    与 `fetch_market_regime` 同样的容错：表不存在返回空 dict。
+    """
+    try:
+        sql = ("SELECT date, regime, confidence, source FROM market_regime_daily")
+        params: List[Any] = []
+        where = []
+        if start:
+            where.append("date >= ?")
+            params.append(start)
+        if end:
+            where.append("date <= ?")
+            params.append(end)
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        return {
+            r[0]: {"regime": r[1], "confidence": r[2], "source": r[3]}
+            for r in conn.execute(sql, params).fetchall()
+        }
+    except sqlite3.Error:
+        return {}
+
+
+def market_regime_coverage(conn: sqlite3.Connection) -> Dict[str, Any]:
+    """市场状态日表的覆盖度（供体检/告警用）。
+
+    返回 {"days", "first", "last", "sources", "counts"}。
+    表不存在时返回空 dict（各计数为 0）。
+    """
+    try:
+        total = conn.execute(
+            "SELECT COUNT(*), MIN(date), MAX(date) FROM market_regime_daily"
+        ).fetchone()
+    except sqlite3.Error:
+        return {"days": 0, "first": None, "last": None, "sources": {}, "counts": {}}
+    counts = {
+        r[0]: r[1] for r in conn.execute(
+            "SELECT regime, COUNT(*) FROM market_regime_daily GROUP BY regime"
+        ).fetchall()
+    }
+    sources = {
+        r[0]: r[1] for r in conn.execute(
+            "SELECT source, COUNT(*) FROM market_regime_daily GROUP BY source"
+        ).fetchall()
+    }
+    return {"days": total[0] or 0, "first": total[1], "last": total[2],
+            "sources": sources, "counts": counts}
