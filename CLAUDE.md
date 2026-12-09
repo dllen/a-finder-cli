@@ -914,6 +914,95 @@ PDF/图片导出、推送通知、多语言、自定义模板、实时盘中更�
   仅新建或轮换凭据时才配置（且必须三个同时设置，否则报错——防止空值静默覆盖）。
 - 本地 `scripts/deploy-worker.sh` 仍可用于首次交互式部署或排障。
 
+# 凯利驱动止损与仓位（2026-12-08 设计 / 2026-12-09 实施）
+
+`kelly_sizing.py` 是**纯函数**模块（无 IO、无 DB 依赖），把 `kelly.py` 的统计量
+翻译成「止损宽度 + 仓位 + 决策来源」。`decide_sizing()` 返回 `SizingDecision`。
+
+## 决策表
+
+| 情形 | 判据 | 止损 | 仓位 |
+|---|---|---|---|
+| 正期望 + 样本足 | `E>0` 且 `n>=150` 且 `implied_stop` 有值 | `implied_stop` | **`R / implied_stop`** |
+| 正期望 + 样本不足 | `E>0` 且 `n<150` | `implied_stop` | **0**（只观测） |
+| **负期望** | `E<=0` | 兜底（市场状态） | **0** |
+| 凯利数据缺失 | 查库失败 | 兜底（市场状态） | 兜底（市场状态） |
+
+- `R` = `config.KELLY_RISK_BUDGET`（0.4% 单笔风险预算）
+- 兜底值来自 `risk_manager.get_config(regime, strength)`，**按每只票取**
+  （不能统一取 —— 各票的市场状态与信号强度不同）
+- **仓位 0 时止损仍照常记录** —— `stop_price` 是观察字段，
+  用户与 LLM 叙事都要看到「这个策略如果要做，止损该放哪」
+
+## ⚠️ `f*` 永远不参与仓位（改这块前必读）
+
+`b/l` 只有 2.5%~10.5%，凯利理论仓位会爆炸（RSI超卖实测 **f\*=17.2** = 1720%）。
+=> 仓位**恒为 `R / stop_width`**，与 f\* 的量级无关。
+
+**恒等式 `position × stop_width == R` 是验收锁**（实测 5 个 kelly 策略
+全部 0.4000%，零例外）。**仓位恒等式一旦被破坏，4 个策略会静默顶到 20% 硬上限**。
+
+⚠️ **实施时踩过的坑（2026-12-09）**：`kelly_sizing.py` 初版写的是
+`position = max(p.f_star / 4, 0.0)` —— 是 §4.3「Wilson 收缩实测不可用」
+那轮改动的**残骸**（先试 `E_shr/E`、再试 `f*/4`、文档定稿为 `R/stop`，
+**代码没跟着改回去**）。它同时违反「f\* 不参与决策」与恒等式两条约定。
+=> **改仓位公式前先看 `tests/test_kelly_sizing.py::TestPositionFormula`**。
+
+## Wilson 收缩默认**不参与仓位**
+
+`config.KELLY_SHRINK_WIN_RATE = False`（`shrink_gate` 同样默认关）。
+实测两种用法都不可用（干净样本 20191 行）：
+
+1. **当否决门太激进** —— 收缩把 **7 个正期望策略里的 3 个**翻成负期望
+   （震荡市精准回踩 E=+0.015% 本就贴着 0、MACD金叉 n=168、多均线突破 n=30）。
+2. **当仓位缩放因子不稳定** —— `E_shr/E` 分母趋零 => 系数剧烈跳变
+   （实测缩放系数 0.22~0.43，仓位被压到 1.8%~8.3%，且不可复现）。
+
+=> 小样本过度自信改由**样本量门槛**（n<150 => 仓位 0）承担 ——
+那条判据更稳健且已在用。`wilson_lower_bound()` 保留备用。
+
+## ⚠️ 变体策略名必须归一化（2026-12-09 实测发现的隐蔽漏洞）
+
+`pick_history.build_top_winrate_picks` 会给策略名加交易次数后缀：
+「量价齐升（35次）」「KDJ低位金叉（8次）」—— **不是新策略**。
+
+不归一化的后果**很隐蔽**：变体名在凯利统计里查不到 => 走 fallback =>
+**负期望策略的变体绕过了「仓位 0」的禁令**，仍按旧槽位比例建仓。
+实测今日榜上 3 个变体名全部走了 fallback。
+
+=> `kelly_sizing.normalize_strategy()` + `_lookup()` 处理；
+`plan_builder` 的 override-off 分支也必须用 `_lookup`（直接 `.get()` 会静默 None）。
+
+## 三处用法
+
+| 用途 | 位置 | 行为 |
+|---|---|---|
+| 止损 + 仓位 | `plan_builder._build_buy_rows()` | 止损与仓位由 `decide_sizing` 决定；`rationale.kelly_sizing_source` 记录来源 |
+| 禁仓门禁 | `evolution/allocator.next_config()` | `KellyGate.negative_expectancy` => 负期望策略配额归零（**保留在 active**，可翻身复活） |
+| 展示层 | `export_json._export_stats()` | `stats.json`（**`f_star` 不进简报 payload**，见「每日简报」节） |
+
+## ⚠️ 开关与缓存键
+
+- `config.KELLY_STOP_OVERRIDE` **2026-12-09 起为 True** => 止损与仓位同时走凯利口径。
+- `params_hash` 只在开关为 True 时并入 `__kelly_stop_override`
+  => 缓存键随之切换，**不会命中用旧语义算出的缓存**。
+  ⚠️ **止损与仓位必须同一个提交上线** —— 只改止损会让「止损变窄而仓位不变」
+  => 单笔风险反而放大。
+- 凯利不可用（开关关 / 查库失败）=> 兜底，**行为与凯利上线前完全一致**，
+  且**绝不因为凯利不可用而不出计划**。
+
+## 实测影响（2026-12-09，干净样本 20191 行）
+
+| source | 策略数 | 仓位 |
+|---|---|---|
+| `kelly` | **5** | 4.50%~11.83%（高股息+低波防御 11.83% / 回调买入 8.31% / 震荡市精准回踩 8.33% / 动量突破 4.50% / MACD金叉 7.77%） |
+| `negative_expectancy` | **10** | 0 |
+| `sample_insufficient` | **2** | 0（RSI超卖 n=85、多均线突破 n=30） |
+
+今日榜（66 只）实测：36 只有凯利仓位、30 只仓位 0、**0 只走 fallback**。
+
+⚠️ **数字会随标注漂移** —— 不要把它写死成不变量，用下面这句复算：
+`decide_sizing(kelly_params(fetch_pick_outcomes(conn, judged_only=True)))`。
 # 广义凯里公式（2026-12-06）
 
 `kelly.py` 是**纯函数**模块（无 IO、无 DB 依赖，与 `evolution/attribution.py` 同构）：

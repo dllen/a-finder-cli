@@ -620,9 +620,45 @@ git push origin main
 - [x] 变异验证：改坏仓位公式 ⇒ 测试红（改回 `f*/4` ⇒ 2 红 ⇒ 改回 ⇒ 全绿）
 - [x] 恒等式 `position × stop_width == R`：5 个 kelly 策略全部 0.4000%，零例外
 
-**Task 2-4（`plan_builder` 接入 / `KellyGate` 扩维 / 文档提交）— ⬜ 未开始：**
+**Task 2（`plan_builder` 接入）— ✅ 2026-12-09 完成：**
 
-- [ ] `plan_builder` 产出的 `stop_price` / `size_pct` / `shares` 符合决策表（端到端）
-- [ ] `KellyGate.negative_expectancy` 生效（只移出 `positive`，不从 `active` 移除）
-- [ ] `KELLY_STOP_OVERRIDE` 与仓位改动**同一提交**上线（坑 1）
-- [ ] `CLAUDE.md` 新增「凯利驱动止损与仓位」小节
+- [x] `plan_builder` 产出的 `stop_price` / `size_pct` / `shares` 符合决策表（端到端 12 用例）
+- [x] 数据管道返回完整 `KellyParams`（`decide_sizing` 需要 `n`/`expectancy`）
+- [x] `rationale` 记录 `kelly_sizing_source` / `kelly_stop_width_pct` / `kelly_position_pct`
+- [x] 变异验证：仓位分支改 `if False` => 2 个用例红，改回 => 全绿
+
+**Task 3（`KellyGate` 扩维）— ✅ 2026-12-09 完成：**
+
+- [x] `KellyGate.negative_expectancy` 生效（只移出 `positive`，不从 `active` 移除）
+- [x] 判据用 `expectancy <= 0`（不单看 `implied_stop is None` —— 后者在 `b==0` 时也成立）
+- [x] 变异验证：过滤条件改 `if False` => 1 个用例红，改回 => 全绿
+
+**Task 4（文档 + 全量验证 + 上线）— ✅ 2026-12-09 完成：**
+
+- [x] `CLAUDE.md` 新增「凯利驱动止损与仓位」小节
+- [x] 全量测试 **1037 passed**（基线 1003 + 新增 34）
+- [x] `KELLY_STOP_OVERRIDE` 与仓位改动**同一提交**上线（坑 1）
+- [x] 真实数据端到端：`build_plan('2026-12-09')` 产出的行恒等式
+      `position × stop_width == 0.4%` 成立、止损价 == 计划价 × (1 − implied_stop)
+
+### ⚠️ 实施中额外发现并修掉的漏洞（不在原计划内）
+
+**变体策略名绕过禁仓**：`pick_history.build_top_winrate_picks` 给策略名加交易次数后缀
+（「量价齐升（35次）」「KDJ低位金叉（8次）」）—— 不是新策略。
+不归一化 ⇒ 变体名在凯利统计里查不到 ⇒ 走 fallback ⇒
+**负期望策略的变体绕过了「仓位 0」的禁令**，仍按旧槽位比例建仓。
+实测今日榜上 3 个变体名全部走了 fallback。
+
+⇒ 新增 `kelly_sizing.normalize_strategy()` / `_lookup()`；
+`plan_builder` 的 override-off 分支也必须用 `_lookup`（直接 `.get()` 会静默 None）。
+修完后今日榜 fallback 数 3 => 0。
+
+### 📊 上线影响（2026-12-09 实测）
+
+| source | 策略数 | 仓位 |
+|---|---|---|
+| `kelly` | **5** | 4.50%~11.83% |
+| `negative_expectancy` | **10** | 0 |
+| `sample_insufficient` | **2** | 0 |
+
+今日榜 66 只实测：**36 只**有凯利仓位、**30 只**仓位 0、**0 只**走 fallback。
