@@ -89,3 +89,10 @@ KELLY_RISK_BUDGET = 0.004       # 单笔风险预算（占总资金）；仓位 
 #    当仓位缩放因子时 E_shr/E 分母趋零 ⇒ 系数剧烈跳变、不可复现。
 #    小样本过度自信改由「样本量门槛 n<150 ⇒ 仓位 0」承担。
 KELLY_SHRINK_WIN_RATE = False   # 保留开关（供将来更稳的用法），当前关闭
+
+# === 第二期：策略 x 市场状态 分层统计（2026-12-09 实施）===
+# 口径见 docs/superpowers/specs/2026-12-09-strategy-regime-stratified-stats-design.md。
+# ⚠️ 分层用**真实沪深300 指数**口径的市场状态（market_regime_daily 表），
+#    与选股用的横截面口径**完全不同** —— 别混。
+# ⚠️ 分层样本不足时**整层退回策略层**（第一期口径），不是拒绝给值。
+KELLY_STRATIFIED = True          # 是否启用策略 x 市场状态 的分层止损/仓位

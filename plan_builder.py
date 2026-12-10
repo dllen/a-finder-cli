@@ -24,7 +24,7 @@ Paper trader (Task 12):
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from db_repository import (
     accumulate_open_position,
@@ -163,7 +163,9 @@ def _kelly_params_by_strategy(db_path: str) -> Optional[Dict[str, Any]]:
 def _decide_sizing_for(strategy_name: str,
                          kelly_params_by_strategy: Optional[Dict[str, Any]],
                          fallback_stop: Optional[float] = None,
-                         fallback_position: Optional[float] = None):
+                         fallback_position: Optional[float] = None,
+                         strat_context: Optional[Tuple[Any, Any, Dict[str, str]]] = None,
+                         plan_date: Optional[str] = None):
     """凯利口径的止损宽度 + 仓位决策（委托 kelly_sizing.decide_sizing）。
 
     凯利不可用时（KELLY_STOP_OVERRIDE=False 或查库失败）返回 source="fallback"，
@@ -199,6 +201,39 @@ def _decide_sizing_for(strategy_name: str,
 
         cfg = SizingConfig(risk_budget=config.KELLY_RISK_BUDGET,
                             shrink_win_rate=config.KELLY_SHRINK_WIN_RATE)
+
+        # 分层（第二期）：若市场状态可用，用 (策略, 状态) 层的参数。
+        # ⚠️ 分层样本不足时由 decide_stratified **自动降级到策略层**
+        # （source 变成 strategy_fallback，事后可解释）。
+        if strat_context is not None and plan_date:
+            strat, strategy_level, regime_by_date = strat_context
+            regime = regime_by_date.get(plan_date)
+            if regime:
+                from stratified_kelly import decide_stratified
+
+                return decide_stratified(strategy_name, regime, strat,
+                                         strategy_level, cfg,
+                                         fallback_stop=fallback_stop,
+                                         fallback_position=fallback_position)
+            # ⚠️ 当天没有市场状态 => 退回策略层，但**必须显式标注降级**
+            # （否则 source 会是 'kelly'，看起来像走了分层，实际没有）。
+            decision = decide_sizing(kelly_params_by_strategy or {}, strategy_name, cfg,
+                                     fallback_stop=fallback_stop,
+                                     fallback_position=fallback_position)
+            if decision.source == "kelly":
+                from kelly_sizing import SizingDecision
+
+                return SizingDecision(
+                    strategy=decision.strategy,
+                    stop_width=decision.stop_width,
+                    position_pct=decision.position_pct,
+                    risk_budget=decision.risk_budget,
+                    source="strategy_fallback",
+                    reason="当天无市场状态，降级到策略层（%s）" % decision.reason,
+                    kelly_stop=decision.kelly_stop,
+                )
+            return decision
+
         return decide_sizing(kelly_params_by_strategy or {}, strategy_name, cfg,
                              fallback_stop=fallback_stop,
                              fallback_position=fallback_position)
@@ -209,6 +244,41 @@ def _decide_sizing_for(strategy_name: str,
                                fallback_position or 0.0,
                                config.KELLY_RISK_BUDGET,
                                "fallback", "凯利决策不可用，沿用兜底")
+
+
+def _stratified_context(db_path: str):
+    """取分层统计所需的上下文（市场状态 + 分层参数）。
+
+    返回 (strat, strategy_level, regime_by_date)；任一环节失败返回 None
+    ⇒ 调用方据此整层退回策略层（规格 §8.4）。
+
+    ⚠️ **拿不到指数时不要退回等权均价代理** —— 实测它与真实指数方向相反
+    （+20.4% vs −6.1%），用它比不用更糟。
+    """
+    if not (config.KELLY_STOP_OVERRIDE and config.KELLY_STRATIFIED):
+        return None
+    try:
+        from db_repository import fetch_market_regime, fetch_pick_outcomes
+        from kelly import KellyConfig, kelly_params
+        from stratified_kelly import fill_strategy_totals, stratified_params
+
+        conn = open_db(db_path)
+        try:
+            rows = fetch_pick_outcomes(conn, judged_only=True)
+            regime_by_date = fetch_market_regime(conn)
+        finally:
+            conn.close()
+        if not regime_by_date:
+            return None      # 市场状态表不可用 => 整层退回策略层
+        cfg = KellyConfig()
+        strategy_level = kelly_params(rows, cfg)
+        strat = stratified_params(rows, regime_by_date, cfg)
+        strat = fill_strategy_totals(strat, strategy_level)
+        if not strat:
+            return None
+        return strat, strategy_level, regime_by_date
+    except Exception:
+        return None
 
 
 def _read_open_positions(conn, *, portfolio: str = "default") -> List[Dict[str, Any]]:
@@ -268,6 +338,8 @@ def _build_buy_rows(
     max_total: float = 0.95,
     current_open_count: int = 0,
     kelly_params_by_strategy: Optional[Dict[str, Any]] = None,
+    strat_context: Optional[Tuple[Any, Any, Dict[str, str]]] = None,
+    plan_date: Optional[str] = None,
 ) -> List[PlanRow]:
     """Convert top-scored daily_picks into PlanRow(action='buy').
 
@@ -328,6 +400,8 @@ def _build_buy_rows(
             kelly_params_by_strategy,
             fallback_stop=abs(cfg.stop_loss_pct),
             fallback_position=cfg.position_size,
+            strat_context=strat_context,
+            plan_date=plan_date,
         )
         # implied_stop_pct 记**凯利口径的**止损宽度（可能为 None）；
         # kelly_stop_width_pct 记**实际用于止损的**宽度（凯利不可用时是兜底值）。
@@ -579,6 +653,11 @@ def build_plan(
     # 必须换键，否则会命中用旧语义算出的缓存。
     if config.KELLY_STOP_OVERRIDE:
         hash_params["__kelly_stop_override"] = True
+    # ⚠️ 分层开关**必须**并入缓存键 ——
+    # 分层与不分层的止损/仓位**不同**，不换键就会命中旧语义算出的计划
+    # （用户改了开关却看不到任何变化，且没有任何报错）。
+    if config.KELLY_STOP_OVERRIDE and config.KELLY_STRATIFIED:
+        hash_params["__kelly_stratified"] = True
     phash = params_hash(hash_params)
 
     # Cache hit: same (plan_date, portfolio, params_hash) already persisted → skip rebuild.
@@ -624,6 +703,8 @@ def build_plan(
         max_positions, max_total,
         current_open_count=(0 if ignore_capacity else open_count),
         kelly_params_by_strategy=_kelly_params_by_strategy(db_path),
+        strat_context=_stratified_context(db_path),
+        plan_date=plan_date,
     ))
     if include_carryover:
         rows.extend(_build_carryover_rows(opens, current_prices))
