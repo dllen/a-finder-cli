@@ -274,6 +274,84 @@ def _strategy_mix(conn: sqlite3.Connection, rows: list) -> list:
     out.sort(key=lambda x: -x["count"])
     return out
 
+def extract_market_regime(conn: sqlite3.Connection, date: str) -> dict:
+    """当前市场状态 + 各策略在不同状态下的表现（第二期分层统计）。
+
+    数据源：`market_regime_daily` 表（真实沪深300 指数口径，
+    见 scripts/sync_market_regime.py）。
+
+    ⚠️ **与选股用的旧口径不同** —— 2026-12-10 起选股也改用这个口径了，
+    所以两者现在一致。但历史样本是按旧口径标注的，
+    分层统计里的「历史表现」反映的是**样本标注时**的市场状态。
+
+    降级：表不可用 / 该日没有状态 ⇒ 返回空 dict，
+    前端整块不渲染（沿用「不占版面」原则）。
+    """
+    try:
+        row = conn.execute(
+            "SELECT regime, confidence, source FROM market_regime_daily "
+            "WHERE date = ?", (date,)).fetchone()
+    except sqlite3.Error:
+        return {}
+    if not row:
+        return {}
+
+    regime, confidence, source = row[0], row[1], row[2]
+
+    # 各策略在不同状态下的表现（用分层统计口径）
+    layers = _stratified_layers_safe(conn)
+
+    return {
+        "date": date,
+        "regime": regime,
+        "confidence": round(float(confidence or 0.0), 3),
+        "source": source,
+        # 各状态下的策略表现：{regime: [strategy 层]}
+        "layers": layers,
+    }
+
+
+def _stratified_layers_safe(conn: sqlite3.Connection) -> dict:
+    """策略 x 市场状态 的分层表现（按状态分组）。
+
+    ⚠️ 任何异常都降级为空 dict —— 简报是降级型产物，
+    不能因为分层统计失败而整块简报出不来。
+    """
+    try:
+        from kelly import KellyConfig, kelly_params
+        from stratified_kelly import (fill_strategy_totals, layer_summary,
+                                      stratified_params)
+
+        from db_repository import fetch_market_regime, fetch_pick_outcomes
+
+        rows = fetch_pick_outcomes(conn, judged_only=True)
+        regime_by_date = fetch_market_regime(conn)
+        if not rows or not regime_by_date:
+            return {}
+        cfg = KellyConfig()
+        strategy_level = kelly_params(rows, cfg)
+        strat = fill_strategy_totals(
+            stratified_params(rows, regime_by_date, cfg), strategy_level)
+        if not strat:
+            return {}
+
+        by_regime = {}
+        for layer in strat.values():
+            by_regime.setdefault(layer.regime, []).append({
+                "strategy": layer.strategy,
+                "n": layer.n,
+                "expectancy_pct": round(layer.expectancy * 100, 2),
+                "implied_stop_pct": (round(layer.implied_stop * 100, 2)
+                                     if layer.implied_stop is not None else None),
+                "usable": bool(layer.enough_samples),
+            })
+        for items in by_regime.values():
+            items.sort(key=lambda x: (-x["n"]))
+        return by_regime
+    except Exception:
+        return {}
+
+
 def extract_track_record(conn: sqlite3.Connection, current_date: str,
                         window_trades: int = TRACK_WINDOW) -> dict:
     """近 window_trades 个交易日的已判定样本表现（§3.1 track_record）。
@@ -474,6 +552,7 @@ def build_briefing_input(site_data: Path | None = None,
     market_overview = {}
     picks_insight = {}
     track_record = {}
+    market_regime = {}
     if db_path:
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -485,6 +564,7 @@ def build_briefing_input(site_data: Path | None = None,
             picks_insight = extract_picks_insight(
                 conn, date, market_avg_pct=market_overview.get("avg_pct"))
             track_record = extract_track_record(conn, date)
+            market_regime = extract_market_regime(conn, date)
             conn.close()
         except Exception:
             pass
@@ -506,6 +586,8 @@ def build_briefing_input(site_data: Path | None = None,
         "market_overview": market_overview,
         "picks_insight": picks_insight,
         "track_record": track_record,
+        # 新增：当前市场状态 + 各策略在不同状态下的表现（第二期分层统计）
+        "market_regime": market_regime,
     }
 
 

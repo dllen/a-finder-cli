@@ -88,6 +88,67 @@ function renderOverview(data) {
   host.innerHTML = html;
 }
 
+/* ---- 市场状态（第二期：策略 x 市场状态分层统计）---- */
+const REGIME_LABEL = { bull: "牛市", sideways: "震荡", bear: "熊市" };
+
+function renderRegime(data) {
+  const host = $("briefing-regime");
+  if (!host) return;
+  const mr = data.market_regime || {};
+  // 数据为空 ⇒ 整块不渲染（沿用「不占版面」原则）
+  if (!mr.regime) { host.innerHTML = ""; return; }
+
+  const label = REGIME_LABEL[mr.regime] || mr.regime;
+  const cls = mr.regime === "bull" ? "briefing-up"
+            : mr.regime === "bear" ? "briefing-down" : "briefing-flat";
+  let html = '<h2 class="briefing-section__title">市场状态</h2>';
+  html += '<p class="briefing-fact">当前市场状态 <span class="briefing-data ' + cls + '">';
+  html += escapeHtml(label) + "</span>";
+  if (mr.confidence != null) {
+    html += "（确信度 " + fmt(Number(mr.confidence) * 100, 0) + "%）";
+  }
+  html += "</p>";
+
+  // 各状态下的策略表现
+  const layers = mr.layers || {};
+  const states = Object.keys(layers).sort();
+  if (states.length) {
+    html += '<div class="briefing-dist">';
+    for (const reg of states) {
+      const items = layers[reg] || [];
+      if (!items.length) continue;
+      const usable = items.filter((x) => x.usable);
+      html += '<div class="briefing-dist__item">';
+      html += '<span class="briefing-dist__label">' +
+              escapeHtml(REGIME_LABEL[reg] || reg) + "</span>";
+      html += '<span class="briefing-dist__count">' + usable.length + " 个可用</span>";
+      html += "</div>";
+    }
+    html += "</div>";
+  }
+
+  // 当前状态下的策略明细（只列样本足够的层）
+  const cur = layers[mr.regime] || [];
+  const rows = cur.filter((x) => x.usable).slice(0, 8);
+  if (rows.length) {
+    html += '<div class="advice-table-wrap"><table class="advice-table">';
+    html += "<thead><tr><th>策略</th><th class=\"num\">样本</th>" +
+            "<th class=\"num\">期望</th><th class=\"num\">建议止损</th></tr></thead>";
+    html += "<tbody>";
+    for (const x of rows) {
+      const e = x.expectancy_pct;
+      const ecls = e == null ? "" : (e > 0 ? "briefing-up" : e < 0 ? "briefing-down" : "briefing-flat");
+      const stop = x.implied_stop_pct == null ? "—" : fmt(x.implied_stop_pct, 2) + "%";
+      html += "<tr><td>" + escapeHtml(x.strategy) + "</td>";
+      html += "<td>" + fmt(x.n, 0) + "</td>";
+      html += '<td class="' + ecls + '">' + (e == null ? "—" : fmt(e, 2) + "%") + "</td>";
+      html += "<td>" + stop + "</td></tr>";
+    }
+    html += "</tbody></table></div>";
+  }
+
+  host.innerHTML = html;
+}
 /* ---- 选股解读（§5.2 ②）---- */
 function renderInsight(data) {
   const host = $("briefing-insight");
@@ -326,13 +387,16 @@ async function loadBriefing(date) {
       data = await fetchBriefingInput();
       if (data && data.date === date) { data._fallback = true; } else { throw e; }
     }
-    // 买卖建议是硬数据，永远从 briefing-input 读（LLM 叙事版只提供解读，不含建议）
-    if (!data.stock_advice || !data.cb_advice) {
+    // 硬数据永远从 briefing-input 读（LLM 叙事版只提供解读，不含建议/状态）
+    // ⚠️ market_regime 也走这条路 —— LLM 叙事版的 JSON 里没有它，
+    // 不合并的话「市场状态」那块在 LLM 版页面会整个消失。
+    if (!data.stock_advice || !data.cb_advice || !data.market_regime) {
       try {
         const input = await fetchBriefingInput();
         if (input && input.date === date) {
           data.stock_advice = input.stock_advice || data.stock_advice;
           data.cb_advice = input.cb_advice || data.cb_advice;
+          data.market_regime = input.market_regime || data.market_regime;
         }
       } catch (e) { /* 建议数据可选，缺失时表格为空 */ }
     }
@@ -348,6 +412,7 @@ async function loadBriefing(date) {
       verEl.className = "briefing-chip" + (isFallback ? "" : " briefing-chip--ok");
     }
     renderOverview(data);
+    renderRegime(data);
     renderInsight(data);
     renderTimeline(data, isFallback);
     renderEvents(data);
@@ -382,6 +447,7 @@ async function init() {
         const verEl = $("briefingVersion");
         if (verEl) { verEl.textContent = "数据版"; verEl.className = "briefing-chip"; }
         renderOverview(input);
+        renderRegime(input);
         renderInsight(input);
         renderTimeline(input, true);
         renderEvents(input);

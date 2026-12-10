@@ -161,7 +161,7 @@ cmd_site() {
   echo "db=$db top=$top out=$out push=$push cb=$cb"
   echo ""
 
-  echo "[1/4] 增量同步 + 选股..."
+  echo "[1/5] 增量同步 + 选股..."
   cmd_sync_incremental "$db" "$top" pick-history
 
   # 计划日期对齐**库里真正的行情最新日**，而不是硬编码今天：
@@ -196,17 +196,28 @@ except Exception:
   #   ③ 转债不是主流程：数据源限流/不可用时只告警，导出与发布绝不因此中止
   #      （转债页沿用库里上一份榜单，总比整站停更强）。
   if [[ "$cb" == "1" ]]; then
-    echo "[2/4] 可转债榜单（--date ${plan_date}）..."
+    echo "[2/5] 可转债榜单（--date ${plan_date}）..."
     run_cmd cb-picks --top "$top" --db "$db" --concurrency 2 --rate 4 --date "$plan_date" \
       || echo "WARN: 可转债榜单同步失败，继续导出（转债页沿用库里上一份榜单）" >&2
   else
-    echo "[2/4] 跳过可转债榜单（--no-cb）"
+    echo "[2/5] 跳过可转债榜单（--no-cb）"
   fi
+
+  # [3/5] 市场状态日表（第二期：策略 x 市场状态 分层统计用）。
+  #
+  # ⚠️ **失败不中止流水线** —— 分层统计在表不可用时会整层退回策略层，
+  #    行为正确（只是没有分层数据）。反过来，中止导出才会让整站停。
+  #
+  # ⚠️ 这是**外部数据源**（腾讯指数接口）。拿不到时不能退回等权均价代理
+  #    —— 实测它与真实指数**方向相反**（+20.4% vs −6.1%），用它比不用更糟。
+  echo "[3/5] 市场状态日表（真实沪深300 指数口径）..."
+  run_py "$ROOT_DIR/scripts/sync_market_regime.py" --db "$db" \
+    || echo "WARN: 市场状态同步失败，继续（分层统计会整层退回策略层）" >&2
 
   # ⚠️ 2026-11-05：「交易计划」「持仓组合」已下线（用户要求），
   # 不再跑 plan build / build-all / --backfill（CLI 子命令也已删除）。
-  echo "[3/4] 导出静态数据到 $out..."
-  echo "[4/4] 生成简报输入数据..."
+  echo "[4/5] 导出静态数据到 $out..."
+  echo "[5/5] 生成简报输入数据..."
   run_py "$ROOT_DIR/scripts/generate_briefing_input.py" --db "$db" \
     || echo "WARN: 简报输入生成失败，继续（简报页沿用上一份）" >&2
 

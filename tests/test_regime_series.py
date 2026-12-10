@@ -89,31 +89,88 @@ class TestNoFutureLeak:
         assert res[dates[-1]].regime == RegimeType.BULL
 
 
-class TestSelectionPathIsolation:
-    """⚠️ **选股路径不得读 market_regime_daily**（规格 §8.5 方案 A）。
+class TestSelectionPathRegime:
+    """选股路径的 regime 口径（2026-12-10 起改为**真实指数**）。
 
-    新表的口径（真实指数）与选股口径（横截面）完全不同。
-    若选股开始读新表 ⇒ 4 个依赖 regime 的策略的选股结果会变，
-    那超出了「统计层」的影响面，必须是独立决策。
+    ⚠️ **这一组用例在方案 A 时期是反的** —— 当时锁的是
+    「选股路径**不得**读 market_regime_daily」。
+    方案 B（2026-12-10，用户拍板）改为选股**也要**用真实指数口径，
+    因为旧口径是坏的（bull 只有 6 天 / bear 232 天，实测 530 个交易日）。
+
+    ⇒ 现在锁的是新不变量：
+    1. 选股**优先**读 market_regime_daily（真实指数口径）；
+    2. 拿不到时**退回旧口径**（不是硬给 SIDEWAYS —— 那会让
+       「数据缺失」伪装成「市场横盘」）；
+    3. 旧口径的实现仍在（作为兜底，不能删）。
     """
 
-    def test_pick_history_does_not_reference_regime_daily(self):
+    def test_pick_history_prefers_regime_table(self):
         import pick_history
         src = Path(pick_history.__file__).read_text(encoding="utf-8")
-        assert "market_regime_daily" not in src, (
-            "选股路径不得引用 market_regime_daily"
-            "（方案 A：新口径只给分层统计用）")
+        assert "market_regime_daily" in src, (
+            "选股路径应优先读 market_regime_daily（真实指数口径）")
+        assert "fetch_market_regime" in src, (
+            "选股路径应通过 db_repository.fetch_market_regime 读状态表")
 
-    def test_pick_history_does_not_import_regime_series(self):
-        import pick_history
-        src = Path(pick_history.__file__).read_text(encoding="utf-8")
-        assert "regime_series" not in src, (
-            "选股路径不得使用新的指数口径 regime")
-
-    def test_pick_history_regime_detection_unchanged(self):
-        """现行 regime 判定必须还是「横截面」口径（没被改掉）。"""
+    def test_pick_history_keeps_fallback_caliber(self):
+        """旧口径仍在（兜底用）—— 不能把 fallback 删掉。"""
         import inspect
         import pick_history
         src = inspect.getsource(pick_history._detect_market_regime)
         assert "s.prices[-1]" in src, (
-            "选股的 regime 口径被改了 —— 那是独立决策，不在本期范围")
+            "旧口径的兜底实现被删了 —— 拿不到状态表时就没有退路了")
+        assert "detect_regime" in src, (
+            "旧口径的兜底实现被删了 —— 拿不到状态表时就没有退路了")
+
+    def test_fallback_is_not_silent_sideways(self):
+        """⚠️ 拿不到状态表时**不能**直接返回 SIDEWAYS。
+
+        那样会让「数据缺失」伪装成「市场横盘」——
+        最难查的一类静默错误（信号策略会全部按横盘逻辑走）。
+        """
+        import inspect
+        import pick_history
+        src = inspect.getsource(pick_history._detect_market_regime)
+        # 「股票数 < 20 -> SIDEWAYS」可以留（那是数据不足，不是缺失状态），
+        # 但必须**先**尝试读状态表。
+        assert src.index("fetch_market_regime") < src.index("len(index_prices) < 20"), (
+            "必须先读状态表，读不到才走旧口径")
+
+    def test_regime_table_value_is_used(self, tmp_path):
+        """状态表里有值时，选股用它（不再走横截面）。"""
+        import db_repository
+        import pick_history
+        from market_regime import RegimeType
+
+        db = str(tmp_path / "k.db")
+        conn = db_repository.open_db(db)
+        try:
+            conn.execute(
+                "INSERT INTO market_regime_daily (date, regime, confidence, source, updated_at) "
+                "VALUES (?,?,?,?,?)",
+                ("2026-12-09", "bull", 0.5, "tencent_index", "2026-12-09"))
+            conn.commit()
+            # stocks 传空列表 => 旧口径会返回 SIDEWAYS
+            got = pick_history._detect_market_regime([], conn, "2026-12-09")
+            assert got == RegimeType.BULL
+        finally:
+            conn.close()
+
+    def test_missing_date_falls_back(self, tmp_path):
+        """状态表没有该日 => 退回旧口径（不是硬给 SIDEWAYS）。"""
+        import db_repository
+        import pick_history
+        from market_regime import RegimeType
+
+        db = str(tmp_path / "k.db")
+        conn = db_repository.open_db(db)
+        try:
+            conn.execute(
+                "INSERT INTO market_regime_daily (date, regime, confidence, source, updated_at) "
+                "VALUES (?,?,?,?,?)",
+                ("2026-12-08", "bull", 0.5, "tencent_index", "2026-12-08"))
+            conn.commit()
+            got = pick_history._detect_market_regime([], conn, "2026-12-09")
+            assert got == RegimeType.SIDEWAYS   # 旧口径（空 stocks）
+        finally:
+            conn.close()

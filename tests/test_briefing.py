@@ -597,3 +597,77 @@ class TestStrategyEvidence:
         # 测试在实现前也是绿的（假红失效）。
         assert "expectancy_pct" in item, "字段都没有，谈不上有限值"
         json.dumps(item, allow_nan=False)  # 不抛异常即通过
+
+
+class TestMarketRegimeBlock:
+    """市场状态块（第二期：策略 x 市场状态分层统计）。"""
+
+    def test_extracts_regime_from_table(self, tmp_path):
+        import sqlite3
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        from generate_briefing_input import extract_market_regime
+
+        db = str(tmp_path / "r.db")
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute(
+                "CREATE TABLE market_regime_daily (date TEXT PRIMARY KEY, "
+                "regime TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 0, "
+                "source TEXT NOT NULL DEFAULT 'tencent_index', updated_at TEXT)")
+            conn.execute(
+                "INSERT INTO market_regime_daily VALUES (?,?,?,?,?)",
+                ("2026-12-09", "bear", 0.42, "tencent_index", "2026-12-09"))
+            conn.commit()
+            out = extract_market_regime(conn, "2026-12-09")
+            assert out["regime"] == "bear"
+            assert out["confidence"] == pytest.approx(0.42, abs=1e-6)
+            assert out["source"] == "tencent_index"
+        finally:
+            conn.close()
+
+    def test_missing_date_returns_empty(self, tmp_path):
+        import sqlite3
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        from generate_briefing_input import extract_market_regime
+
+        db = str(tmp_path / "r.db")
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute(
+                "CREATE TABLE market_regime_daily (date TEXT PRIMARY KEY, "
+                "regime TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 0, "
+                "source TEXT NOT NULL DEFAULT 'tencent_index', updated_at TEXT)")
+            conn.commit()
+            assert extract_market_regime(conn, "2026-12-09") == {}
+        finally:
+            conn.close()
+
+    def test_missing_table_returns_empty(self, tmp_path):
+        """表不存在 => 空 dict（降级），不抛异常。"""
+        import sqlite3
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        from generate_briefing_input import extract_market_regime
+
+        db = str(tmp_path / "r.db")
+        conn = sqlite3.connect(db)
+        try:
+            assert extract_market_regime(conn, "2026-12-09") == {}
+        finally:
+            conn.close()
+
+    def test_build_includes_market_regime_key(self, tmp_path):
+        """build_briefing_input 必须带 market_regime 键（前端依赖它）。"""
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        from generate_briefing_input import build_briefing_input
+
+        out = build_briefing_input(db_path=str(tmp_path / "none.db"))
+        assert "market_regime" in out
+        assert out["market_regime"] == {}

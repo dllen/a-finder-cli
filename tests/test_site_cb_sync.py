@@ -112,16 +112,31 @@ def test_cb_failure_is_tolerated():
     )
 
 
-def test_site_reports_four_steps():
-    """步骤编号 [1/4] ~ [4/4]。
+def test_site_reports_five_steps():
+    """步骤编号 [1/5] ~ [5/5]。
 
-    ⚠️ 2026-12-06：ETF 资金看板下线后，流水线从 5 步回到 4 步
-    （同步选股 → 转债 → 导出 → 简报输入）。若将来再加步骤，这里要一起改。
+    ⚠️ 2026-12-10：第二期加了「市场状态日表」这一步（同步市场状态），
+    流水线从 4 步变成 5 步
+    （同步选股 → 转债 → **市场状态** → 导出 → 简报输入）。
+    若将来再加步骤，这里要一起改。
+
+    历史：2026-12-06 ETF 下线后曾从 5 步回到 4 步，
+    那次改动同样是被这个测试抓出来的。
     """
     body = _cmd_site_body()
-    for tag in ("[1/4]", "[2/4]", "[3/4]", "[4/4]"):
+    for tag in ("[1/5]", "[2/5]", "[3/5]", "[4/5]", "[5/5]"):
         assert tag in body, f"缺步骤编号 {tag}"
-    assert "[1/5]" not in body and "[5/5]" not in body, "ETF 下线后不该再有 5 步编号"
+    assert "[1/4]" not in body and "[4/4]" not in body, "步骤数变了但编号没改"
+
+
+def test_site_syncs_market_regime():
+    """site 流水线必须同步市场状态日表（第二期分层统计的数据源）。
+
+    ⚠️ 漏了这一步 ⇒ 分层统计在 CI/本机都拿不到市场状态，
+    整层退回策略层（行为正确但没有分层数据）。
+    """
+    body = _cmd_site_body()
+    assert "sync_market_regime.py" in body, "site 流水线没同步市场状态"
 
 
 def test_help_no_longer_lists_etf_option():

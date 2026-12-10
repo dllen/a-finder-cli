@@ -253,6 +253,31 @@ jobs:
           echo "## 数据日期 $DATA_DATE" >> "$GITHUB_STEP_SUMMARY"
           python stock_cli.py cb-picks --top 20 --db hs300.db --concurrency 2 --rate 4 || true
 
+      # 市场状态日表（第二期：策略 x 市场状态 分层统计用）。
+      #
+      # ⚠️ **失败不中止**（|| true）：分层统计在表不可用时会整层退回策略层，
+      #    行为正确（只是没有分层数据）。中止了反而会让整站停。
+      #
+      # ⚠️ 必须在**存谱系之前**跑 —— 谱系库是 CI 与本机的公共状态，
+      #    市场状态表不在谱系里的话，本机与 CI 的分层结果会不一致。
+      #
+      # ⚠️ 这是外部数据源（腾讯指数接口）。拿不到时**不能**退回等权均价代理
+      #    —— 实测它与真实指数方向相反（+20.4% vs −6.1%），用它比不用更糟。
+      - name: 同步市场状态日表（真实沪深300 指数口径）
+        if: always() && steps.trade-day.outputs.is_trade_day == 'true' && steps.plan.outputs.run == 'true'
+        run: |
+          set -uo pipefail
+          python3 scripts/sync_market_regime.py --db hs300.db || {
+            echo "::warning::市场状态同步失败 —— 分层统计会整层退回策略层"
+            echo "::warning::市场状态同步失败" >> "$GITHUB_STEP_SUMMARY"
+          }
+          python3 -c "
+          import sqlite3
+          c = sqlite3.connect('file:hs300.db?mode=ro', uri=True)
+          n = c.execute('SELECT COUNT(*) FROM market_regime_daily').fetchone()[0]
+          print('市场状态日表: %d 天' % n)
+          "
+
       - name: 导出静态站 + 校验产物
         id: export
         if: always() && steps.trade-day.outputs.is_trade_day == 'true' && steps.plan.outputs.run == 'true'

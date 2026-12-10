@@ -265,6 +265,20 @@ jobs:
       # 存**谱系之前**先把库瘦身（2026-11-04 加）。
       # 理由见 deploy-site.yml 的同名步骤：trade_plan（含索引）占全库 94%，而它是
       # 派生表（daily_picks + daily_prices 可重算）⇒ 只删它、不碰行情。
+      # 市场状态日表（第二期：策略 x 市场状态 分层统计用）。
+      #
+      # ⚠️ **必须在存谱系之前** —— 谱系库是 CI 与本机的公共状态，
+      #    市场状态表不在谱系里的话，两边的分层结果会不一致。
+      # ⚠️ **失败不中止**（|| true）：表不可用时分层统计会整层退回策略层，
+      #    行为正确（只是没有分层数据）；中止了反而会让后续步骤全废。
+      - name: 同步市场状态日表（真实沪深300 指数口径）
+        if: always()
+        run: |
+          set -uo pipefail
+          python3 scripts/sync_market_regime.py --db hs300.db || {
+            echo "::warning::市场状态同步失败 —— 分层统计会整层退回策略层"
+            echo "::warning::市场状态同步失败" >> "$GITHUB_STEP_SUMMARY"
+          }
       - name: 瘦身库（trade_plan 是派生表，可重算）
         id: slim
         if: always()

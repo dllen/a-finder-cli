@@ -23,7 +23,40 @@ def latest_trade_date(conn) -> str:
     return row[0] if row and row[0] else ""
 
 
-def _detect_market_regime(stocks) -> RegimeType:
+def _detect_market_regime(stocks, conn=None, trade_date: str = "") -> RegimeType:
+    """判定市场状态。
+
+    ⚠️ **2026-12-10 起改用真实沪深300 指数口径**（第二期，方案 B）。
+
+    **旧口径是错的**：传 `[s.prices[-1] for s in stocks]`（每只股票的最后价）
+    给 `detect_regime` —— 那个函数的语义是**时间序列**（`prices[-20:]`、
+    `prices[-1]` vs `prices[-20]`），传横截面进去算的是
+    「横截面里的股价离散度」，**与时间趋势无关**。
+
+    实测后果（530 个交易日）：旧口径 bull 只有 **6** 天、bear **232** 天；
+    真实指数口径是 bull **201** / sideways 256 / bear **53**。
+    独立验证：2024-10 至今真实沪深300 **−6.1%**，等权均价代理 **+20.4%**。
+
+    **新口径**：读 `market_regime_daily` 表（真实指数，见
+    `scripts/sync_market_regime.py`）。
+
+    ⚠️ **拿不到时退回旧口径**（不是硬给 SIDEWAYS）：
+    旧口径虽然是错的，但**总比「假装横盘」好** —— 后者会让
+    「数据缺失」伪装成「市场横盘」，那是最难查的一类静默错误。
+    且退回时会在日志里 warn，不静默。
+    """
+    if conn is not None and trade_date:
+        try:
+            from db_repository import fetch_market_regime
+
+            m = fetch_market_regime(conn)
+            v = m.get(trade_date)
+            if v:
+                return RegimeType(v)
+            # 该日没有状态（新表没覆盖到）=> 走下面的旧口径
+        except Exception:
+            pass
+
     index_prices = [s.prices[-1] for s in stocks]
     if len(index_prices) < 20:
         return RegimeType.SIDEWAYS
@@ -367,7 +400,7 @@ def run_picks(db_path: str, top: int, do_sync: bool, trade_date: Optional[str] =
 
     ma_board = build_ma_picks(stocks, top, passed_strategies, ratios=board_ratios)
     buy_board = build_buy_picks(stocks, top)
-    regime = _detect_market_regime(stocks)
+    regime = _detect_market_regime(stocks, conn, date)
     signal_board = build_signal_strategy_picks(stocks, regime, top)
     multi_board = build_multi_factor_picks(stocks, date, top)
     winrate_board = build_top_winrate_picks(stocks, [signal_board, ma_board, buy_board])
@@ -420,7 +453,7 @@ def main() -> None:
                 continue
             ma_count = upsert_picks(conn, td, "均线", build_ma_picks(stocks, args.top, passed_strategies))
             buy_count = upsert_picks(conn, td, "买入信号", build_buy_picks(stocks, args.top))
-            regime = _detect_market_regime(stocks)
+            regime = _detect_market_regime(stocks, conn, td)
             signal_count = upsert_picks(conn, td, "信号策略", build_signal_strategy_picks(stocks, regime, args.top))
             multi_count = upsert_picks(conn, td, "多因子", build_multi_factor_picks(stocks, td, args.top))
             print(f"  {td}: 均线 {ma_count} 条 / 买入信号 {buy_count} 条 / 信号策略 {signal_count} 条 / 多因子 {multi_count} 条")

@@ -186,3 +186,44 @@ class TestStrategyEvidenceTable:
                             str(ROOT / "static" / "js" / "briefing.js")],
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
+
+
+class TestMarketRegimeRendering:
+    """市场状态块的渲染（第二期）。"""
+
+    def _js_source(self):
+        return (ROOT / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+
+    def test_render_function_exists(self):
+        js = self._js_source()
+        assert "function renderRegime(" in js, "缺 renderRegime"
+
+    def test_container_in_template(self):
+        html = (ROOT / "templates" / "briefing.html").read_text(encoding="utf-8")
+        assert 'id="briefing-regime"' in html, "缺 #briefing-regime 容器"
+
+    def test_called_in_both_render_paths(self):
+        """LLM 版与兜底版都要调用（漏一个 => 那个视图没有状态块）。"""
+        js = self._js_source()
+        assert js.count("renderRegime(") >= 3, (
+            "renderRegime 只定义了没调用，或只在一个渲染路径里调用")
+
+    def test_merges_regime_from_input(self):
+        """⚠️ LLM 叙事版的 JSON 里没有 market_regime ——
+
+        不从 briefing-input 合并的话，「市场状态」块在 LLM 版页面会整个消失。
+        """
+        js = self._js_source()
+        assert "data.market_regime = input.market_regime" in js, (
+            "LLM 路径没把 market_regime 从 briefing-input 合并过来")
+
+    def test_empty_regime_hides_block(self):
+        """数据为空 ⇒ 整块不渲染（沿用「不占版面」原则）。"""
+        js = self._js_source()
+        assert "if (!mr.regime) { host.innerHTML = \"\"; return; }" in js, (
+            "空数据时应该整块不渲染")
+
+    def test_no_f_star_in_payload(self):
+        """f* 仍然不能进简报（RSI超卖 f*=17.2 ⇒ 会被误读成满仓）。"""
+        js = self._js_source()
+        assert "f_star" not in js, "前端不该引用 f_star"
