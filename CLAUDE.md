@@ -343,7 +343,7 @@ curl -sI 'https://ycu.space/static/js/etf-dashboard.js?cb=zz9x7' \
 ## 数据流
 
 ```
-a-finder.sh site [4/4] → scripts/generate_briefing_input.py → data/briefing-input.json
+a-finder.sh site [5/5] → scripts/generate_briefing_input.py → data/briefing-input.json
 DSH 插件 performSync 完成 → deliverBriefingTask → agent 生成叙事 → site/data/briefing-YYYY-MM-DD.json
 前端 /briefing → 读 LLM 版（优先）或 input 兜底版
 ```
@@ -1061,17 +1061,29 @@ PDF/图片导出、推送通知、多语言、自定义模板、实时盘中更�
 若 bear 层样本够，则会判 `negative_expectancy` ⇒ 仓位 0。
 这是决策表的既定语义（样本不足时**不采信**该层的结论），不是 bug。
 
-## ⚠️ 方案 A：**不动选股路径**
+## ✅ 2026-12-10 起：选股路径也改用真实指数口径（方案 B）
 
-新口径**只允许**被分层统计消费。选股（`pick_history`）的 regime 口径保持原样。
+**原先（方案 A）**是「不动选股路径」，只让分层统计用新口径。
+**现在**选股也切到 `market_regime_daily`（真实指数）。
 
-**理由**：修选股口径会改变 4 个依赖 regime 的策略的选股结果
-（KDJ低位金叉 / 布林超卖反弹 / 新高突破 / 箱体突破），
-影响面超出「统计层」，需要独立评估与重新标定凯利样本。
+`pick_history._detect_market_regime(stocks, conn, trade_date)`：
 
-⇒ 有测试锁死：`tests/test_regime_series.py::TestSelectionPathIsolation`
-（选股路径不得引用 `market_regime_daily` / `regime_series`，
-且 `_detect_market_regime` 必须还是横截面口径）。
+1. **优先**读 `market_regime_daily`（真实指数口径）；
+2. 拿不到（表空 / 该日没有 / 查库失败）⇒ **退回旧横截面口径**；
+3. 旧口径的实现**保留**（兜底用，不能删）。
+
+⚠️ **退回时不能硬给 SIDEWAYS** —— 那会让「数据缺失」伪装成
+「市场横盘」，是最难查的一类静默错误（信号策略会全部按横盘逻辑走）。
+⇒ 有测试锁死（`TestSelectionPathRegime`）。
+
+**影响面（实测）**：两种口径在 327 个可比交易日上**判定全部不同**。
+4 个依赖 regime 的策略（KDJ低位金叉 / 布林超卖反弹 / 新高突破 / 箱体突破）
+的选股结果会变 —— 实测 KDJ低位金叉的历史选股 75% 落在 bear、
+布林超卖反弹 90% 落在 bear。
+
+✅ **凯利的策略层统计不受影响** —— 凯利只看 `outcome_pct` 符号，
+与 regime 无关 ⇒ **不需要重新标定凯利样本**。
+只有分层口径变了（可用层 16 → 20）。
 
 ## 实测（2026-12-09，干净样本 20191 行）
 
