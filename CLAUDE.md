@@ -883,6 +883,23 @@ PDF/图片导出、推送通知、多语言、自定义模板、实时盘中更�
   `peaceiris/actions-gh-pages` 步骤（CI 仍同步+计算+维护缓存谱系，
   但**不发布**）。`daily-audit.yml` / `gap-heal.yml` 仍保留发布权
   （极低频，只在修复缺口时）。
+- **⚠️ 本地 `gh-pages` 分支永远是陈旧的，别拿它判断线上状态**
+  （2026-12-10 实测）：`push_site_to_ghpages` 走 `git commit-tree`
+  构造 **orphan commit**（无父）再 force-push，**从不更新本地分支**。
+  ⇒ 本地 `gh-pages` 停在旧工作流时代的最后一次提交，看起来「落后 15 个提交」，
+  **但远端一直是对的**（实测远端 `5fef4c1` = 线上 2026-12-10，逐字节一致）。
+
+  **查线上状态用 `origin/gh-pages`，不是 `gh-pages`：**
+  ```bash
+  git rev-parse origin/gh-pages        # ✅ 远端（权威）
+  git show origin/gh-pages:data/dates.json | head -c 90
+  git rev-parse gh-pages                # ❌ 本地（陈旧残留）
+  ```
+
+  ⚠️ 本地分支与远端**已分叉**（不是快进关系）⇒ 别用 `git pull` 去「同步」，
+  那会试图合并两个无共同祖先的历史。要修引用用：
+  `git branch -f gh-pages origin/gh-pages`（纯本地重置引用，不产生提交、
+  不影响远端、不动工作树）。
 - **两套认证故意分开**：前端端点用登录 cookie（`decide_auth`），
   agent 端点用独立的 `REFRESH_AGENT_SECRET` 头。共用会让一个泄露
   同时丢掉登录态和 agent 通道。
