@@ -850,9 +850,9 @@ def load_all(db_path: str) -> ResearchContext:
     ctx.pick_dates = [str(r["date"]) for r in _safe(
         conn, "SELECT DISTINCT date FROM daily_picks ORDER BY date DESC")]
 
-    conn.close()
-
     # 8) 每日组合（按规范策略）—— 换手率要用「这次调仓换了多少」。
+    # ⚠️ 必须在 conn.close() **之前**做 —— 关掉连接后再 execute 会抛
+    # sqlite3.ProgrammingError（不是 OperationalError，_safe 捕不到）。
     from research.registry import resolve
     port: Dict[str, Dict[str, List[str]]] = {}
     for r in _safe(conn, "SELECT date, strategy, code FROM daily_picks"):
@@ -870,6 +870,7 @@ def load_all(db_path: str) -> ResearchContext:
     except Exception:
         ctx.stocks = []
 
+    conn.close()
     return ctx
 ```
 
