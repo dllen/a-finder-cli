@@ -14,7 +14,7 @@
 
 ## ⚠️ 实施前必读（5 条，违反其中任何一条都会产出错误结论）
 
-1. **「超额」一律用真实沪深300（`sh000300`）**，禁止用 `ma_backtest.py:356` 那个「前 50 只等权均价」基准 —— 实测它与真实指数**方向相反**（真实 −6.1% vs 等权 +20.4%）。
+1. **「超额」一律用真实沪深300（`sh000300`）**，禁止用 `ma_backtest.py` 那个「**全部 aligned_stocks 等权均值**」基准 —— 实测它与真实指数**方向相反**（真实 −6.1% vs 等权 +20.4%）。
 2. **算不出来就 `null` + 原因**，禁止用 `0` 冒充。`0` 只表示「真的是 0」。
 3. **门槛只有 `FAIL` 排除出排名**；`PARTIAL` / `UNAVAILABLE` 仍进排名但显式标注。（曾误写成「只有 PASS 才进排名」⇒ 整页空白。）
 4. **覆盖度只反映「数据不可得」，不反映「数据被污染」**。基本面策略的样本外被 2026-10-25 快照污染 ⇒ 那是**污染**，由门槛 1 的 `PARTIAL` + caveat 标签表达，不折进 coverage。
@@ -162,7 +162,7 @@ Expected: FAIL —— `db/migrations/2026_12_23_research_page.sql` 不存在。
 -- 见 CLAUDE.md「坑：迁移用了新 SQLite 语法 ⇒ CI 冷启动直接崩」）。
 
 -- 真实沪深300 指数收盘价。
--- 为什么必须有：ma_backtest.py:356 用「前 50 只等权均值」当基准，
+-- 为什么必须有：ma_backtest.py 用「全部 aligned_stocks 等权均值」当基准，
 -- 实测与真实指数**方向相反**（真实 -6.1% vs 等权 +20.4%）⇒
 -- 所有「超额收益」结论都不可信。
 CREATE TABLE IF NOT EXISTS index_prices (
@@ -1172,7 +1172,7 @@ Expected: FAIL —— `No module named 'research.metrics'`。
 """5 类胜率 + 13 项风险指标（上游文档 §4）。
 
 ⚠️ **「超额」一律以真实沪深300 为基准。**
-`ma_backtest.py:356` 用「前 50 只等权均价」当基准，实测与真实指数**方向相反**
+`ma_backtest.py` 用「全部 aligned_stocks 等权均值」当基准，实测与真实指数**方向相反**
 （真实 -6.1% vs 等权 +20.4%）⇒ 那个基准不能用于任何超额结论。
 
 ⚠️ **算不出来就返回 None**，禁止用 0 冒充（0 只表示「真的是 0」）。
@@ -2349,7 +2349,7 @@ def test_empty_rows_noop(tmp_path):
 
 
 def test_ma_backtest_no_longer_uses_equal_weight_benchmark():
-    """ma_backtest.py 不能再用「前 50 只等权均值」当基准 —— 它与真实指数方向相反。"""
+    """ma_backtest.py 不能再用「全部 aligned_stocks 等权均值」当基准 —— 它与真实指数方向相反。"""
     src = (ROOT / "ma_backtest.py").read_text(encoding="utf-8")
     assert "benchmark_daily_return" not in src, "仍在用等权均价基准"
     assert "get_index_series" in src or "index_prices" in src, "没有换成真实指数"
@@ -2377,7 +2377,7 @@ Expected: FAIL —— `scripts/sync_index_prices.py` 不存在 / `ma_backtest.py
 用法：
     python3 scripts/sync_index_prices.py --db hs300.db [--count 700] [--dry-run]
 
-⚠️ **为什么必须有这张表**：ma_backtest.py 之前用「前 50 只等权均价」当基准，
+⚠️ **为什么必须有这张表**：ma_backtest.py 之前用「全部 aligned_stocks 等权均值」当基准，
 实测该代理与真实沪深300 **方向相反**（真实 -6.1% vs 等权 +20.4%）
 ⇒ 任何「超额收益」结论都不可信。详见 spec §3.1。
 
@@ -2439,7 +2439,7 @@ if __name__ == "__main__":
 （`aligned_stocks` 参与计算），替换为：
 
 ```python
-    # 基准：**真实沪深300**，不再是「前 50 只等权均价」。
+    # 基准：**真实沪深300**，不再是「全部 aligned_stocks 等权均价」。
     # 旧代理与真实指数方向相反（真实 -6.1% vs 等权 +20.4%），
     # 所有「超额收益」结论都不可信 —— 见 spec §3.1。
     index_series = get_index_series(conn)
@@ -4317,7 +4317,7 @@ Expected: 校准与容量是 `None` + 有 note；警告条数 ≥ 2（12-22/12-2
 ## ⚠️ 四条红线
 
 1. **「超额」一律用真实沪深300（`sh000300`）**。
-   `ma_backtest.py` 原来用「前 50 只等权均价」当基准，实测与真实指数**方向相反**
+   `ma_backtest.py` 原来用「全部 aligned_stocks 等权均值」当基准，实测与真实指数**方向相反**
    （真实 -6.1% vs 等权 +20.4%）⇒ 所有超额结论都不可信。已换成 `index_prices` 表。
 2. **算不出来就 `null` + 原因**，禁止用 `0` 冒充（`0` 只表示「真的是 0」）。
 3. **门槛只有 `FAIL` 排除出排名**。PARTIAL / UNAVAILABLE 仍进排名但显式标注。

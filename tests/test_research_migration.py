@@ -1,9 +1,7 @@
 # tests/test_research_migration.py
 """迁移文件必须建出研究页要用的全部表与列。"""
-import sqlite3
 from pathlib import Path
 
-import pytest
 
 from db_repository import open_db
 
@@ -11,11 +9,6 @@ ROOT = Path(__file__).resolve().parent.parent
 MIGRATION = ROOT / "db" / "migrations" / "2026_12_23_research_page.sql"
 
 
-def _fresh_db(tmp_path):
-    db = tmp_path / "t.db"
-    conn = open_db(str(db))
-    conn.close()
-    return db
 
 
 def test_migration_file_exists():

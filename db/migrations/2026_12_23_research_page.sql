@@ -6,7 +6,7 @@
 -- 见 CLAUDE.md「坑：迁移用了新 SQLite 语法 ⇒ CI 冷启动直接崩」）。
 
 -- 真实沪深300 指数收盘价。
--- 为什么必须有：ma_backtest.py:356 用「前 50 只等权均值」当基准，
+-- 为什么必须有：ma_backtest.py 用「全部 aligned_stocks 等权均值」当基准，
 -- 实测与真实指数**方向相反**（真实 -6.1% vs 等权 +20.4%）⇒
 -- 所有「超额收益」结论都不可信。
 CREATE TABLE IF NOT EXISTS index_prices (
