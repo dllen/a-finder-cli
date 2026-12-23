@@ -1554,3 +1554,62 @@ def market_regime_coverage(conn: sqlite3.Connection) -> Dict[str, Any]:
     }
     return {"days": total[0] or 0, "first": total[1], "last": total[2],
             "sources": sources, "counts": counts}
+
+
+def upsert_index_prices(conn: sqlite3.Connection, rows: List[Dict]) -> int:
+    """写入指数日线（真实沪深300）。
+
+    rows 每项：{"date","close"}；code 固定 'sh000300'，source 默认 'tencent_index'。
+    """
+    if not rows:
+        return 0
+    now = dt.datetime.now().isoformat(timespec="seconds")
+    payload = [
+        (str(r.get("code") or "sh000300"), str(r["date"]), float(r["close"]),
+         str(r.get("source") or "tencent_index"), now)
+        for r in rows
+    ]
+    conn.executemany(
+        """
+        INSERT OR REPLACE INTO index_prices (code, date, close, source, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        payload,
+    )
+    conn.commit()
+    return len(payload)
+
+
+def get_index_series(conn: sqlite3.Connection, code: str = "sh000300") -> List[Tuple[str, float]]:
+    """指数日线序列，按日期升序。**没有就是空列表**，调用方必须自己判空。"""
+    try:
+        rows = conn.execute(
+            "SELECT date, close FROM index_prices WHERE code=? ORDER BY date", (code,)
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [(str(r[0]), float(r[1])) for r in rows if r[1] is not None]
+
+
+def get_judged_pick_samples(conn: sqlite3.Connection) -> List[Dict]:
+    """已判定的选股样本。
+
+    ⚠️ 必须同时要求 win IS NOT NULL **且** exit_reason IS NOT NULL ——
+    2026-12-08 事故：只判 win 会把 13,977 行「有胜负但没出场依据」的脏行
+    放进统计（见 CLAUDE.md「凯利样本的判定完成判据必须含 exit_reason」）。
+    """
+    try:
+        rows = conn.execute(
+            """
+            SELECT date, source, code, strategy, kind, score, buy, stop, target,
+                   outcome_pct, win, exit_reason
+            FROM pick_outcomes
+            WHERE win IS NOT NULL AND exit_reason IS NOT NULL
+            ORDER BY date, code, strategy
+            """
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    keys = ("date", "source", "code", "strategy", "kind", "score", "buy", "stop",
+            "target", "outcome_pct", "win", "exit_reason")
+    return [dict(zip(keys, r)) for r in rows]
