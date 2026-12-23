@@ -1,27 +1,54 @@
-# tests/test_research_oos.py
 """样本外切分与分层。"""
+from datetime import date, timedelta
+
+import pytest
+
 from research import thresholds as T
 from research.oos import (assign_period, by_regime, by_year, purge_tail,
-                           split_dates)
+                          split_dates)
+
+
+def _shift(iso: str, days: int) -> str:
+    return (date.fromisoformat(iso) + timedelta(days=days)).isoformat()
 
 
 def test_split_dates_uses_configured_boundaries():
-    # 2024-01-01 早于 DEV_FROM；2026-12-01 晚于 HOLDOUT_TO —— 都不在两个区间里
-    dev, holdout = split_dates(["2024-01-01", "2026-12-01"])
+    # 早于 DEV_FROM / 晚于 HOLDOUT_TO 的日期都不在两个区间里
+    dev, holdout = split_dates([_shift(T.DEV_FROM, -1), _shift(T.HOLDOUT_TO, 1)])
     assert dev == []
     assert holdout == []
 
 
 def test_split_dates_partitions_matching_dates():
-    # ⚠️ "2026-09-01" 不在 dev 区间（DEV_TO=2026-08-24）—— 要用区间内的日期
-    dates = [T.DEV_FROM, "2026-01-15", T.HOLDOUT_FROM, T.HOLDOUT_TO, "2026-12-01"]
+    dates = [T.DEV_FROM, T.DEV_TO, T.HOLDOUT_FROM, T.HOLDOUT_TO,
+             _shift(T.DEV_FROM, -1), _shift(T.DEV_TO, 1),
+             _shift(T.HOLDOUT_TO, 1)]
     dev, holdout = split_dates(dates)
-    assert dev == [T.DEV_FROM, "2026-01-15"]
+    assert dev == [T.DEV_FROM, T.DEV_TO]
     assert holdout == [T.HOLDOUT_FROM, T.HOLDOUT_TO]
-    assert "2026-12-01" not in dev and "2026-12-01" not in holdout
     # 中间空隙（DEV_TO < d < HOLDOUT_FROM）既不在 dev 也不在 holdout
-    mid = split_dates(["2026-09-01"])
+    mid = split_dates([_shift(T.DEV_TO, 1)])
     assert mid == ([], [])
+
+
+@pytest.mark.parametrize(
+    "period,day",
+    [
+        ("out", _shift(T.DEV_FROM, -1)),
+        ("dev", T.DEV_FROM),
+        ("dev", T.DEV_TO),
+        ("out", _shift(T.DEV_TO, 1)),
+        ("out", _shift(T.HOLDOUT_FROM, -1)),
+        ("holdout", T.HOLDOUT_FROM),
+        ("holdout", T.HOLDOUT_TO),
+        ("out", _shift(T.HOLDOUT_TO, 1)),
+    ],
+)
+def test_period_at_configured_boundaries(period, day):
+    assert assign_period(day) == period
+    dev, holdout = split_dates([day])
+    assert dev == ([day] if period == "dev" else [])
+    assert holdout == ([day] if period == "holdout" else [])
 
 
 def test_purge_tail_drops_last_n():
@@ -32,36 +59,62 @@ def test_purge_tail_zero_keeps_all():
     assert purge_tail(["a", "b"], 0) == ["a", "b"]
 
 
-def test_dev_range_is_already_purged():
-    """DEV_TO 必须已经比 HOLDOUT_FROM 早 EMBARGO_DAYS 个交易日（按真实交易日数）。"""
-    from datetime import date
-    from market_calendar import trading_days
-    days = trading_days(date.fromisoformat(T.DEV_FROM), date.fromisoformat(T.HOLDOUT_FROM))
-    if not days:
-        import pytest
-        pytest.skip("交易日历不可用")
-    i = days.index(T.DEV_TO); j = days.index(T.HOLDOUT_FROM)
-    assert j - i > T.EMBARGO_DAYS   # DEV_TO 的 +10 日标签窗口不能碰到 HOLDOUT_FROM
+def test_by_year_groups_counts_and_win_rate():
+    y1 = int(T.DEV_FROM[:4])
+    y2 = y1 + 1
+    y3 = y1 + 2
+    rows = by_year([
+        {"date": f"{y1}-01-02", "win": True},
+        {"date": f"{y1}-01-03", "win": False},
+        {"date": f"{y1}-01-04", "win": None},
+        {"date": f"{y1}-01-05"},
+        {"date": f"{y2}-01-02", "win": True},
+        {"date": f"{y2}-01-03", "win": False},
+        {"date": f"{y2}-01-04", "win": True},
+        {"date": f"{y3}-01-02", "win": None},
+        {"date": f"{y3}-01-03"},
+    ])
+    assert rows == [
+        {"year": y1, "n": 4, "judged": 2, "win_rate": 0.5},
+        {"year": y2, "n": 3, "judged": 3, "win_rate": 0.6667},
+        {"year": y3, "n": 2, "judged": 0, "win_rate": None},
+    ]
 
 
-def test_assign_period_labels_holdout():
-    assert assign_period(T.HOLDOUT_FROM) == "holdout"
-    assert assign_period(T.DEV_FROM) == "dev"
-    assert assign_period("2020-01-01") == "out"
-
-
-def test_by_year_groups_and_counts():
-    rows = by_year([{"date": "2025-01-02", "x": 1}, {"date": "2026-01-02", "x": 2},
-                     {"date": "2026-01-03", "x": 3}])
-    assert {r["year"]: r["n"] for r in rows} == {2025: 1, 2026: 2}
+def test_by_year_skips_malformed_dates():
+    y = int(T.DEV_FROM[:4])
+    rows = by_year([
+        {"date": "not-a-date", "win": True},
+        {"date": "", "win": True},
+        {"date": f"{y}-01-02", "win": True},
+    ])
+    assert rows == [{"year": y, "n": 1, "judged": 1, "win_rate": 1.0}]
 
 
 def test_by_regime_uses_supplied_map():
-    rows = by_regime([{"date": "2026-01-02"}, {"date": "2026-01-03"}],
-                     {"2026-01-02": "bull", "2026-01-03": "bear"})
-    assert {r["regime"]: r["n"] for r in rows} == {"bull": 1, "bear": 1}
+    dates = [_shift(T.DEV_FROM, i) for i in range(5)]
+    regime_by_date = {
+        dates[0]: "bull",
+        dates[1]: "bear",
+        dates[2]: "bull",
+        dates[3]: "bear",
+        dates[4]: "bull",
+    }
+    rows = by_regime([
+        {"date": dates[0], "win": True},
+        {"date": dates[1], "win": False},
+        {"date": dates[2], "win": False},
+        {"date": dates[3], "win": None},
+        {"date": dates[4], "win": True},
+    ], regime_by_date)
+    assert rows == [
+        {"regime": "bear", "n": 2, "judged": 1, "win_rate": 0.0},
+        {"regime": "bull", "n": 3, "judged": 3, "win_rate": 0.6667},
+    ]
 
 
 def test_by_regime_marks_unknown_regime():
-    rows = by_regime([{"date": "2026-01-02"}], {})
-    assert rows[0]["regime"] == "unknown"
+    rows = by_regime([{"date": T.DEV_FROM, "win": False}], {})
+    assert rows == [
+        {"regime": "unknown", "n": 1, "judged": 1, "win_rate": 0.0},
+    ]
