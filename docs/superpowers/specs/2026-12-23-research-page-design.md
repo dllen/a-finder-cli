@@ -543,7 +543,7 @@ coverage = sum(d.weight * d.coverage for d in dimensions)         # 加权覆盖
 
 | 区间 | 起止 | 说明 |
 |---|---|---|
-| 开发期 | 2025-08-28 ~ **2026-08-25** | 策略被创建与修改；末 10 个交易日因 purge 被剔除 |
+| 开发期 | 2025-08-28 ~ **2026-08-24** | 策略被创建与修改；末 10 个交易日因 purge 被剔除 |
 | 准封存期 | 2026-09-08 ~ **2026-11-23** | 策略代码零改动；末日 = 最后一个有已判定样本的交易日 |
 
 - **purge / embargo**：开发期的**最后 10 个交易日样本被剔除** —— 它们的 10 日持有窗口
@@ -678,7 +678,7 @@ Flask 与静态站**读同一份** `site/data/research.json`（§4.1）。
   "config_version": "research-v1",
   "benchmark": { "id": "sh000300", "name": "沪深300", "source": "tencent_index" },
   "oos_split": {
-    "dev":     { "from": "2025-08-28", "to": "2026-08-25" },
+    "dev":     { "from": "2025-08-28", "to": "2026-08-24" },
     "holdout": { "from": "2026-09-08", "to": "2026-11-23" },
     "embargo_days": 10,
     "caveat": "策略代码自 2026-09-08 起未改动；期间配额被进化机制调整（strategy_config v1→v2）"

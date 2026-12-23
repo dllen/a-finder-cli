@@ -80,7 +80,7 @@ def all_names() -> List[str]:
 
 
 def variant_map(raw_names) -> Dict[str, List[str]]:
-    """原始名 → 规范名列表（页面展示「这个规范名由哪些原始名聚合而来」）。"""
+    """规范名 → 原始名列表（页面展示「这个规范名由哪些原始名聚合而来」）。"""
     out: Dict[str, List[str]] = {}
     for raw in raw_names:
         out.setdefault(normalize(raw), []).append(raw)
@@ -93,16 +93,24 @@ def factor_sets() -> Dict[str, list]:
     用于**常量（死）因子检测** —— 见 research/factors.py。
     ⚠️ 必须用策略自己的 FactorConfig（含真实的 weight 与 get_value），
     不能自己另列一份因子名单 —— 那会与代码漂移。
+
+    ⚠️ 只覆盖 **2 个**多因子策略：「林园多因子」没有 FactorConfig ——
+    `MULTI_FACTOR_STRATEGIES` 里的 `linyuan` 是 LinYuanRunner（规则选股器），
+    不是因子列表，天然没有死因子可检。
+    只捕 ImportError（模块不存在/未安装）；语法错误等其他异常直接抛出，
+    不静默吞掉。
     """
     out: Dict[str, list] = {}
     try:
         from strategies.dividend_multi_factor import DIVIDEND_FACTORS
-        out["dividend_lowvol_defensive"] = DIVIDEND_FACTORS
-    except Exception:
+    except ImportError:
         pass
+    else:
+        out["dividend_lowvol_defensive"] = DIVIDEND_FACTORS
     try:
         from strategies.pharma_multi_factor import PHARMA_FACTORS
-        out["pharma_quality_value"] = PHARMA_FACTORS
-    except Exception:
+    except ImportError:
         pass
+    else:
+        out["pharma_quality_value"] = PHARMA_FACTORS
     return out

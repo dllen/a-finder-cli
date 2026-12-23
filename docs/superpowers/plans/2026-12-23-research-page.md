@@ -376,7 +376,7 @@ CONFIG_VERSION = "research-v1"
 #   2026-09-08 之后零改动）。
 # DEV_TO 已剔除末 10 个交易日（purge）—— 它们的 10 日持有窗口与准封存期重叠。
 DEV_FROM = "2025-08-28"
-DEV_TO = "2026-08-25"
+DEV_TO = "2026-08-24"
 HOLDOUT_FROM = "2026-09-08"
 HOLDOUT_TO = "2026-11-23"      # 最后一个有已判定样本的交易日
 EMBARGO_DAYS = 10              # = evolution/labeling.MAX_HOLD
@@ -4331,7 +4331,7 @@ Expected: 校准与容量是 `None` + 有 note；警告条数 ≥ 2（12-22/12-2
 
 - 切分点 **2026-09-08**：`strategies/`、`candidate_rules.py`、`signal_rules.py`、
   `market_data.py` 自那天起**零改动**（`git log` 实测）。
-- 开发期 2025-08-28 ~ 2026-08-25（**末 10 个交易日已 purge** ——
+- 开发期 2025-08-28 ~ 2026-08-24（**末 10 个交易日已 purge** ——
   它们的 10 日持有窗口与准封存期重叠，会标签泄漏）；
   准封存期 2026-09-08 ~ **2026-11-23**。
 - ⚠️ `as_of_date = 2026-11-23`（最后一个**有已判定样本**的日期），
