@@ -445,16 +445,27 @@ REJECTED / SUSPENDED  >  DEGRADED  >  ACTIVE  >  PAPER_TRADING
 
 ### 8.1 门槛：三态判定
 
-只有 **PASS** 才进入排名。**不可得 ≠ FAIL**（不可得是「没数据可判」，FAIL 是「判了不通过」）。
+判定结果有四态：`PASS` / `FAIL` / `PARTIAL`（部分子项不可得）/ `UNAVAILABLE`（整体无法判定）。
+
+**只有 `FAIL` 排除出排名。** `PARTIAL` 与 `UNAVAILABLE` 都不排除 —— 不可得是
+「没数据可判」，FAIL 是「判了不通过」，两者绝不能混同。
+
+> ⚠️ **这条曾写成「只有 PASS 才进入排名」，是错的**：门槛 3（行业）、门槛 5（容量）
+> 对**所有**策略都是 PARTIAL，门槛 1 对基本面策略是 PARTIAL
+> ⇒ 那条规则会让**整页一条都排不出来**。
+> 正确规则：`eligible = (没有任何门槛项为 FAIL)`。
 
 | # | 门槛 | 一期判定 | 不可得时 |
 |---|---|---|---|
-| 1 | 数据质量与时点检查通过 | 量价策略 PASS；**基本面策略 PARTIAL**（无 `available_at`） | 理由 + 需要什么数据 |
+| 1 | 数据质量与时点检查通过 | 量价策略 PASS；**基本面策略 PARTIAL**（行情时点可判、基本面时点无 `available_at`） | 理由 + 需要什么数据 |
 | 2 | 扣成本后封存样本外有经济意义 | PASS/FAIL（基准 `sh000300`） | — |
 | 3 | 不依赖单一年份/行业/少数个股 | 年份 ✅ / 行业 ❌ / 剔除 top1 贡献后仍为正 ✅ | PARTIAL |
 | 4 | 参数稍作变化结论不翻转 | ±20% 权重扰动 | 无法扰动 ⇒ 不可得 |
 | 5 | 组合容量与换手可行 | 换手 ✅ / 容量 ❌（无市值 + amount 缺口） | PARTIAL |
 | 6 | 无未解释的重大回测异常 | 人工标记位（`research_snapshots` 里记录） | — |
+
+**PARTIAL 的策略仍进排名**，但：门槛格显示 `◐`、展开行写明缺什么数据、
+策略卡片带 PARTIAL 标记。**不可得项不折算成 0 分** —— 它只是让覆盖度下降。
 
 ### 8.2 评分：五维 + 覆盖度
 
@@ -471,16 +482,27 @@ coverage = sum(d.weight * d.coverage for d in dimensions)         # 加权覆盖
 | 前瞻预测表现与概率校准 | 15% | **0** | 无预测模型（上游 §8） |
 | 换手、成本与**容量** | 10% | **2/3** | 无市值字段 |
 
-⇒ **所有策略的覆盖度上限都是 85%**（概率校准整个维度拿不到）。
-产物里写 `max_possible_coverage: 0.85`，页面必须显示这个上限，
-否则用户会以为「62 分」是满分 62/100 而不是 62/85。
+**维度的 `score`** = 该维度**可得子项**的加权均值，归一到 0–100
+（子项按策略间的百分位排名归一，不设绝对阈值 —— 上游 §7.2 说这个分
+「用于同类候选策略排序，不代表未来收益概率」）。
+**维度的 `coverage`** = 可得子项占该维度全部子项的比例。
+
+⇒ **覆盖度上限 = 0.30×1 + 0.25×(2/3) + 0.20×1 + 0.15×0 + 0.10×(2/3) = 0.7333**
+（概率校准整个维度拿不到，稳定性与换手成本容量各缺 1/3 子项）。
+产物里写 `max_possible_coverage: 0.7333`，页面必须显示这个上限，
+否则用户会以为「62 分」是满分 62/100 而不是 62/73.3。
+
+> ⚠️ **覆盖度只反映「数据不可得」，不反映「数据被污染」。**
+> 基本面策略的样本外结论被 2026-10-25 快照污染 —— 那是**污染**不是**缺失**，
+> 由门槛 1 的 PARTIAL + 策略卡片的 caveat 标签表达，不折进 coverage。
 
 ### 8.3 排序规则
 
 1. 先按门槛：`eligible = true`（门槛无 FAIL）的策略才进排名。
 2. 再按 `total` 降序。
 3. **不同覆盖度的总分不可直接比** ⇒ 按覆盖度分组：
-   `≥80%` / `60–80%` / `<60%`，**组内排名**，页面标注组名。
+   `≥70%` / `50–70%` / `<50%`，**组内排名**，页面标注组名。
+   （分组边界按 `max_possible_coverage = 0.7333` 校准，不是随手取的整数。）
 4. 覆盖度相同则按 `total`，再按已判定样本数（样本多者更可信）。
 
 > 有测试断言「缺维度不会让总分变高」（反重归一化锁）：同样其余条件，
@@ -620,6 +642,94 @@ coverage = sum(d.weight * d.coverage for d in dimensions)         # 加权覆盖
 | 模块 import 用**单引号** | `export_json.py:441-445` 的 `?v=` 正则只匹配单引号，双引号会漏 cache-bust（整页空白） |
 | 不重复实现 `dom.js` / `table.js` 已有的东西 | `briefing.js` 自造 `$` 与 `escapeHtml`，`cb.js` 手写了一遍 table |
 
+### 10.7 产物数据契约 `research.json`
+
+Flask 与静态站**读同一份** `site/data/research.json`（§4.1）。
+
+```jsonc
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-23T17:14:42+08:00",
+  "as_of_date": "2026-11-23",          // 评估基准日 = 最后一个有已判定样本的交易日
+  "data_through": "2026-12-23",        // 行情最新日
+  "dataset_version": "2026.12.23-3",
+  "code_version": "66a0a96",
+  "config_version": "research-v1",
+  "benchmark": { "id": "sh000300", "name": "沪深300", "source": "tencent_index" },
+  "oos_split": {
+    "dev":     { "from": "2025-08-28", "to": "2026-08-25" },
+    "holdout": { "from": "2026-09-08", "to": "2026-11-23" },
+    "embargo_days": 10,
+    "caveat": "策略代码自 2026-09-08 起未改动；期间配额被进化机制调整（strategy_config v1→v2）"
+  },
+  "max_possible_coverage": 0.7333,
+  "data_warnings": [
+    { "date": "2026-12-22", "issue": "行情不完整：118/300 只" },
+    { "date": "2026-12-08", "issue": "复权口径混用：none 126 + qfq 174" }
+  ],
+  "strategies": [
+    {
+      "strategy_id": "dividend_lowvol_defensive",
+      "display_name": "高股息+低波防御",
+      "family": "多因子",
+      "raw_name_variants": ["高股息+低波防御"],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 5807 样本胜率 46.5%，未在冠军配置中",
+      "state_evidence": { "live_samples": 5807, "win_rate": 0.465, "threshold": 0.38 },
+      "sample": { "live": 5807, "replay": 0, "judged": 5807,
+                  "since": "2025-08-28", "until": "2026-11-23" },
+      "gates": [
+        { "id": "data_quality", "result": "PARTIAL",
+          "reason": "基本面无 available_at，时点不可验证",
+          "needs": "财务公告日时点化" }
+      ],
+      "gate_summary": { "pass": 4, "fail": 0, "partial": 1, "unavailable": 1, "eligible": true },
+      "score": {
+        "total": 62.4,
+        "coverage": 0.7333,
+        "dimensions": [
+          { "id": "stability", "weight": 0.25, "score": 41, "coverage": 0.667,
+            "unavailable_sub": ["行业分层"],
+            "needs": "行业分类数据（当前 0/331）" }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.465,
+        "stock_excess": 0.512,
+        "portfolio_positive_period": 0.481,
+        "portfolio_excess": 0.527,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8）"
+      },
+      "risk": {
+        "annual_return": 0.031, "annual_excess": 0.008,
+        "max_drawdown": -0.124, "annual_vol": 0.152,
+        "sharpe": 0.14, "sortino": 0.21, "calmar": 0.25,
+        "turnover": 0.18, "cost": 0.0031,
+        "capacity": null, "capacity_note": "不可得：无市值字段",
+        "worst_year": "2026-05", "drawdown_recovery_days": null
+      },
+      "oos": {
+        "dev": {}, "holdout": {},
+        "by_year": [], "by_regime": [],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "caveats": ["基本面因子为 2026-10-25 单日快照，准封存区间内未更新"]
+    }
+  ]
+}
+```
+
+**契约规则**：
+
+1. `unavailable` 的值一律 `null` + 同级的 `*_note` / `reason` / `needs` 说明。
+   **禁止用 `0` 冒充不可得。**
+2. `state_evidence` 必须是含数字的 JSON 对象（§6.3）。
+3. `gates[]` 长度 = 6，每项有 `id` 与 `result`（`PASS`/`FAIL`/`PARTIAL`/`UNAVAILABLE`）。
+4. `score.dimensions` 长度 = 5，每项有 `weight` / `score` / `coverage`。
+5. `score.total` 与 `score.coverage` 必须能由 `dimensions` 重算出来（测试断言）。
+
 ---
 
 ## 11. 顺手修复（5 项）
@@ -669,7 +779,7 @@ coverage = sum(d.weight * d.coverage for d in dimensions)         # 加权覆盖
 ## 13. 诚实性红线（写进代码注释与测试）
 
 1. **算不出来就 `null` + `reason` + `needs`，禁止用 `0` 冒充。** `0` 只表示「真的是 0」。
-2. **覆盖度必须与总分同屏**，并显示 `max_possible_coverage`（0.85）。
+2. **覆盖度必须与总分同屏**，并显示 `max_possible_coverage`（0.7333）。
 3. **不同覆盖度的总分不可直接比** ⇒ 分组排名，页面标注组名与「该名次在 X% 覆盖下得出」。
 4. **基本面策略的样本外结论必须带 caveat 标签**（无 `available_at`）。
 5. **数据质量事故必须上页面**（覆盖 < 280 只、复权口径混用、无效因子）。
