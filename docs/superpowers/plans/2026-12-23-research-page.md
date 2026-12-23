@@ -2265,6 +2265,49 @@ def test_reason_is_not_empty():
     st = derive_state(_ctx(backtested=True, live_samples=100, live_judged=80,
                             live_win_rate=0.45))
     assert st.reason
+
+def test_oos_failed_beats_active_and_paper_trading():
+    """优先级：REJECTED 必须在 ACTIVE / PAPER_TRADING 之前。"""
+    for kw in ({"active": True}, {"live_judged": 80, "live_win_rate": 0.45},
+               {"oos_validated": True}):
+        st = derive_state(_ctx(backtested=True, oos_failed=True, **kw))
+        assert st.state == "REJECTED", kw
+
+
+def test_none_win_rate_is_not_faked_as_zero():
+    """缺 win_rate 不能写成 0.0 —— 那是伪造数据。"""
+    st = derive_state(_ctx(active=True, live_judged=80, live_win_rate=None))
+    assert st.evidence["live_win_rate"] is None
+
+
+def test_degraded_from_promotion_baseline():
+    """ACTIVE 且前向胜率低于晋升基线 − rollback_drop ⇒ DEGRADED（数据推导）。"""
+    st = derive_state(_ctx(active=True, live_judged=80, live_win_rate=0.30,
+                           promotion_win_rate=0.40, rollback_drop=0.05))
+    assert st.state == "DEGRADED"
+    st2 = derive_state(_ctx(active=True, live_judged=80, live_win_rate=0.39,
+                            promotion_win_rate=0.40, rollback_drop=0.05))
+    assert st2.state == "ACTIVE"
+
+
+def test_min_live_none_does_not_crash():
+    st = derive_state(_ctx(backtested=True, live_judged=25, live_win_rate=0.4,
+                           min_live=None))
+    assert st.state == "PAPER_TRADING"
+
+
+def test_min_live_boundary_is_inclusive():
+    assert derive_state(_ctx(live_judged=19, live_win_rate=0.4)).state == "DISCOVERED"
+    assert derive_state(_ctx(live_judged=20, live_win_rate=0.4)).state == "PAPER_TRADING"
+
+
+def test_has_picks_only_is_discovered():
+    """设计稿 §6.2：DISCOVERED 是「注册表中存在（无论是否产出过选股）」。"""
+    assert derive_state(_ctx(has_picks=True)).state == "DISCOVERED"
+
+
+def test_data_anomaly_beats_active():
+    assert derive_state(_ctx(active=True, data_anomaly=True)).state == "SUSPENDED"
 ```
 
 - [ ] **Step 2: 跑测试确认失败**
@@ -2317,37 +2360,66 @@ class StateResult:
 def derive_state(ctx: Dict) -> StateResult:
     """从上下文推导策略状态。
 
+    优先级（设计稿 §6.1）：
+      REJECTED / SUSPENDED > DEGRADED > ACTIVE > PAPER_TRADING
+      > OOS_VALIDATED > BACKTESTED > DISCOVERED
+
     ctx 需要的键：
-      registered / has_picks / backtested / oos_validated / oos_failed: bool
+      registered / data_anomaly / oos_failed / oos_validated / backtested / active: bool
       live_samples / live_judged: int
       live_win_rate: Optional[float]
-      active / degraded / data_anomaly: bool
-      min_live / rollback_drop / promotion_win_rate: float
+      degraded: bool                       —— 外部显式判定
+      promotion_win_rate: Optional[float]  —— 晋升基线胜率（dev 期）
+      min_live: Optional[float]            —— None/缺省 ⇒ 20
+      rollback_drop: Optional[float]       —— None/缺省 ⇒ 0.05
+      oos_excess / oos_threshold: Optional[float] —— 只进 evidence
     """
     if not ctx.get("registered"):
         return StateResult("REJECTED", "策略不在注册表中", {"registered": 0})
 
+    # —— 最高的两个拒绝态，必须在一切成功状态之前 ——
     if ctx.get("data_anomaly"):
         return StateResult(
             "SUSPENDED", "数据质量异常，策略暂停",
             {"data_anomaly": 1, "live_samples": int(ctx.get("live_samples") or 0)})
 
+    if ctx.get("oos_failed"):
+        # ⚠️ 必须在 ACTIVE / PAPER_TRADING 之前 —— 否则「OOS 没过」会被
+        # 「有前向样本」或「在冠军配置里」盖住（优先级违反设计稿 §6.1）。
+        return StateResult(
+            "REJECTED", "样本外验证未通过",
+            {"oos_failed": 1, "live_judged": int(ctx.get("live_judged") or 0),
+             "oos_excess": ctx.get("oos_excess"),
+             "oos_threshold": ctx.get("oos_threshold")})
+
     live = int(ctx.get("live_samples") or 0)
     judged = int(ctx.get("live_judged") or 0)
     win_rate = ctx.get("live_win_rate")
-    min_live = ctx.get("min_live", 20)
+    min_live = ctx.get("min_live")
+    if min_live is None:
+        min_live = 20
+    rollback_drop = ctx.get("rollback_drop")
+    if rollback_drop is None:
+        rollback_drop = 0.05
+    base = ctx.get("promotion_win_rate")
 
-    if ctx.get("degraded"):
+    # —— DEGRADED：显式标记，或 ACTIVE 且前向胜率跌破晋升基线 ——
+    degraded = bool(ctx.get("degraded"))
+    if (not degraded and ctx.get("active") and base is not None
+            and win_rate is not None and judged >= min_live
+            and win_rate < base - rollback_drop):
+        degraded = True
+
+    if degraded:
         return StateResult(
             "DEGRADED", "前向表现跌破衰减阈值",
-            {"live_win_rate": win_rate if win_rate is not None else 0.0,
-             "rollback_drop": float(ctx.get("rollback_drop", 0.05))})
+            {"live_win_rate": win_rate, "live_judged": judged,
+             "promotion_win_rate": base, "rollback_drop": rollback_drop})
 
     if ctx.get("active"):
         return StateResult(
             "ACTIVE", "在冠军配置的激活名单中",
-            {"live_samples": live, "live_win_rate":
-                win_rate if win_rate is not None else 0.0})
+            {"live_samples": live, "live_judged": judged, "live_win_rate": win_rate})
 
     if judged >= min_live and win_rate is not None:
         return StateResult(
@@ -2356,22 +2428,14 @@ def derive_state(ctx: Dict) -> StateResult:
              "min_live": min_live})
 
     if ctx.get("oos_validated"):
-        return StateResult("OOS_VALIDATED", "滚动样本外验证通过",
-                           {"oos_validated": 1})
-
-    # ⚠️ 「还没做 OOS」≠「OOS 做了没过」—— 必须有显式的 oos_failed。
-    # 原稿把「backtested 且 oos_validated=False」直接判 REJECTED，
-    # 与 test_backtested_state 冲突（同一个 ctx 要求两个状态）。
-    if ctx.get("oos_failed"):
-        return StateResult("REJECTED", "样本外验证未通过", {"oos_failed": 1})
+        return StateResult(
+            "OOS_VALIDATED", "滚动样本外验证通过",
+            {"oos_validated": 1, "oos_excess": ctx.get("oos_excess"),
+             "oos_threshold": ctx.get("oos_threshold")})
 
     if ctx.get("backtested"):
         return StateResult("BACKTESTED", "有回测结果，尚未做样本外验证",
                            {"backtested": 1, "live_judged": judged})
-
-    if ctx.get("has_picks"):
-        return StateResult("BACKTESTED", "有选股记录但无回测结果",
-                           {"has_picks": 1})
 
     return StateResult("DISCOVERED", "已注册，尚未产出选股", {"registered": 1})
 ```
@@ -2381,7 +2445,7 @@ def derive_state(ctx: Dict) -> StateResult:
 ```bash
 cd /Users/shichaopeng/Work/self-dir/projects/a-finder-cli && uv run pytest tests/test_research_states.py -v
 ```
-Expected: 12 passed.
+Expected: 18 passed.
 
 - [ ] **Step 5: 提交**
 
@@ -3232,6 +3296,10 @@ def build_payload(db_path: str) -> dict:
         live_judged = [s for s in live if s.win is not None]
         wins = sum(1 for s in live_judged if s.win)
         win_rate = round(wins / len(live_judged), 4) if live_judged else None
+        # 晋升基线 = 开发期胜率（有 dev 样本时）。没有 ⇒ None ⇒ 不做基线衰减判断。
+        dev_judged = [s for s in dev if s.win is not None]
+        dev_win_rate = (round(sum(1 for s in dev_judged if s.win) / len(dev_judged), 4)
+                        if dev_judged else None)
         st = derive_state({
             "registered": True,
             "has_picks": bool(samples),
@@ -3247,7 +3315,9 @@ def build_payload(db_path: str) -> dict:
             "data_anomaly": False,
             "min_live": T.ROLLBACK_MIN_LIVE,
             "rollback_drop": T.ROLLBACK_DROP,
-            "promotion_win_rate": 0.38,
+            "promotion_win_rate": dev_win_rate,
+            "oos_excess": holdout_excess,
+            "oos_threshold": 0.0,
         })
         states[d.strategy_id] = st
 
