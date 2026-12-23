@@ -2180,6 +2180,7 @@ def _ctx(**kw):
         "has_picks": False,
         "backtested": False,
         "oos_validated": False,
+        "oos_failed": False,
         "live_samples": 0,
         "live_judged": 0,
         "live_win_rate": None,
@@ -2244,7 +2245,11 @@ def test_suspended_when_data_anomaly():
 
 
 def test_rejected_when_backtested_but_oos_failed():
-    st = derive_state(_ctx(backtested=True, oos_validated=False))
+    # ⚠️ 计划原稿这里传的是 `_ctx(backtested=True, oos_validated=False)` ——
+    # 与 test_backtested_state 的 `_ctx(backtested=True)` 是同一个 dict，
+    # 却要求两个不同状态，自相矛盾。
+    # 解决：加一个显式的 `oos_failed` —— 「还没做 OOS」≠「OOS 做了没过」。
+    st = derive_state(_ctx(backtested=True, oos_failed=True))
     assert st.state == "REJECTED"
 
 
@@ -2313,7 +2318,7 @@ def derive_state(ctx: Dict) -> StateResult:
     """从上下文推导策略状态。
 
     ctx 需要的键：
-      registered / has_picks / backtested / oos_validated: bool
+      registered / has_picks / backtested / oos_validated / oos_failed: bool
       live_samples / live_judged: int
       live_win_rate: Optional[float]
       active / degraded / data_anomaly: bool
@@ -2354,8 +2359,14 @@ def derive_state(ctx: Dict) -> StateResult:
         return StateResult("OOS_VALIDATED", "滚动样本外验证通过",
                            {"oos_validated": 1})
 
+    # ⚠️ 「还没做 OOS」≠「OOS 做了没过」—— 必须有显式的 oos_failed。
+    # 原稿把「backtested 且 oos_validated=False」直接判 REJECTED，
+    # 与 test_backtested_state 冲突（同一个 ctx 要求两个状态）。
+    if ctx.get("oos_failed"):
+        return StateResult("REJECTED", "样本外验证未通过", {"oos_failed": 1})
+
     if ctx.get("backtested"):
-        return StateResult("REJECTED", "有回测结果但未通过样本外门槛",
+        return StateResult("BACKTESTED", "有回测结果，尚未做样本外验证",
                            {"backtested": 1, "live_judged": judged})
 
     if ctx.get("has_picks"):
@@ -3227,6 +3238,7 @@ def build_payload(db_path: str) -> dict:
             "backtested": bool(samples),
             "oos_validated": bool(holdout) and holdout_excess is not None
                              and holdout_excess > 0,
+            "oos_failed": holdout_excess is not None and holdout_excess <= 0,
             "live_samples": len(live),
             "live_judged": len(live_judged),
             "live_win_rate": win_rate,
