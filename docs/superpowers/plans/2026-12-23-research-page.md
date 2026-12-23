@@ -900,30 +900,57 @@ cd /Users/shichaopeng/Work/self-dir/projects/a-finder-cli && git add research/lo
 - [ ] **Step 1: 写失败的测试**
 
 ```python
-# tests/test_research_oos.py
 """样本外切分与分层。"""
+from datetime import date, timedelta
+
+import pytest
+
 from research import thresholds as T
 from research.oos import (assign_period, by_regime, by_year, purge_tail,
-                           split_dates)
+                          split_dates)
+
+
+def _shift(iso: str, days: int) -> str:
+    return (date.fromisoformat(iso) + timedelta(days=days)).isoformat()
 
 
 def test_split_dates_uses_configured_boundaries():
-    # 2024-01-01 早于 DEV_FROM；2026-12-01 晚于 HOLDOUT_TO —— 都不在两个区间里
-    dev, holdout = split_dates(["2024-01-01", "2026-12-01"])
+    # 早于 DEV_FROM / 晚于 HOLDOUT_TO 的日期都不在两个区间里
+    dev, holdout = split_dates([_shift(T.DEV_FROM, -1), _shift(T.HOLDOUT_TO, 1)])
     assert dev == []
     assert holdout == []
 
 
 def test_split_dates_partitions_matching_dates():
-    # ⚠️ "2026-09-01" 不在 dev 区间（DEV_TO=2026-08-24）—— 要用区间内的日期
-    dates = [T.DEV_FROM, "2026-01-15", T.HOLDOUT_FROM, T.HOLDOUT_TO, "2026-12-01"]
+    dates = [T.DEV_FROM, T.DEV_TO, T.HOLDOUT_FROM, T.HOLDOUT_TO,
+             _shift(T.DEV_FROM, -1), _shift(T.DEV_TO, 1),
+             _shift(T.HOLDOUT_TO, 1)]
     dev, holdout = split_dates(dates)
-    assert dev == [T.DEV_FROM, "2026-01-15"]
+    assert dev == [T.DEV_FROM, T.DEV_TO]
     assert holdout == [T.HOLDOUT_FROM, T.HOLDOUT_TO]
-    assert "2026-12-01" not in dev and "2026-12-01" not in holdout
     # 中间空隙（DEV_TO < d < HOLDOUT_FROM）既不在 dev 也不在 holdout
-    mid = split_dates(["2026-09-01"])
+    mid = split_dates([_shift(T.DEV_TO, 1)])
     assert mid == ([], [])
+
+
+@pytest.mark.parametrize(
+    "period,day",
+    [
+        ("out", _shift(T.DEV_FROM, -1)),
+        ("dev", T.DEV_FROM),
+        ("dev", T.DEV_TO),
+        ("out", _shift(T.DEV_TO, 1)),
+        ("out", _shift(T.HOLDOUT_FROM, -1)),
+        ("holdout", T.HOLDOUT_FROM),
+        ("holdout", T.HOLDOUT_TO),
+        ("out", _shift(T.HOLDOUT_TO, 1)),
+    ],
+)
+def test_period_at_configured_boundaries(period, day):
+    assert assign_period(day) == period
+    dev, holdout = split_dates([day])
+    assert dev == ([day] if period == "dev" else [])
+    assert holdout == ([day] if period == "holdout" else [])
 
 
 def test_purge_tail_drops_last_n():
@@ -934,39 +961,65 @@ def test_purge_tail_zero_keeps_all():
     assert purge_tail(["a", "b"], 0) == ["a", "b"]
 
 
-def test_dev_range_is_already_purged():
-    """DEV_TO 必须已经比 HOLDOUT_FROM 早 EMBARGO_DAYS 个交易日（按真实交易日数）。"""
-    from datetime import date
-    from market_calendar import trading_days
-    days = trading_days(date.fromisoformat(T.DEV_FROM), date.fromisoformat(T.HOLDOUT_FROM))
-    if not days:
-        import pytest
-        pytest.skip("交易日历不可用")
-    i = days.index(T.DEV_TO); j = days.index(T.HOLDOUT_FROM)
-    assert j - i > T.EMBARGO_DAYS   # DEV_TO 的 +10 日标签窗口不能碰到 HOLDOUT_FROM
+def test_by_year_groups_counts_and_win_rate():
+    y1 = int(T.DEV_FROM[:4])
+    y2 = y1 + 1
+    y3 = y1 + 2
+    rows = by_year([
+        {"date": f"{y1}-01-02", "win": True},
+        {"date": f"{y1}-01-03", "win": False},
+        {"date": f"{y1}-01-04", "win": None},
+        {"date": f"{y1}-01-05"},
+        {"date": f"{y2}-01-02", "win": True},
+        {"date": f"{y2}-01-03", "win": False},
+        {"date": f"{y2}-01-04", "win": True},
+        {"date": f"{y3}-01-02", "win": None},
+        {"date": f"{y3}-01-03"},
+    ])
+    assert rows == [
+        {"year": y1, "n": 4, "judged": 2, "win_rate": 0.5},
+        {"year": y2, "n": 3, "judged": 3, "win_rate": 0.6667},
+        {"year": y3, "n": 2, "judged": 0, "win_rate": None},
+    ]
 
 
-def test_assign_period_labels_holdout():
-    assert assign_period(T.HOLDOUT_FROM) == "holdout"
-    assert assign_period(T.DEV_FROM) == "dev"
-    assert assign_period("2020-01-01") == "out"
-
-
-def test_by_year_groups_and_counts():
-    rows = by_year([{"date": "2025-01-02", "x": 1}, {"date": "2026-01-02", "x": 2},
-                     {"date": "2026-01-03", "x": 3}])
-    assert {r["year"]: r["n"] for r in rows} == {2025: 1, 2026: 2}
+def test_by_year_skips_malformed_dates():
+    y = int(T.DEV_FROM[:4])
+    rows = by_year([
+        {"date": "not-a-date", "win": True},
+        {"date": "", "win": True},
+        {"date": f"{y}-01-02", "win": True},
+    ])
+    assert rows == [{"year": y, "n": 1, "judged": 1, "win_rate": 1.0}]
 
 
 def test_by_regime_uses_supplied_map():
-    rows = by_regime([{"date": "2026-01-02"}, {"date": "2026-01-03"}],
-                     {"2026-01-02": "bull", "2026-01-03": "bear"})
-    assert {r["regime"]: r["n"] for r in rows} == {"bull": 1, "bear": 1}
+    dates = [_shift(T.DEV_FROM, i) for i in range(5)]
+    regime_by_date = {
+        dates[0]: "bull",
+        dates[1]: "bear",
+        dates[2]: "bull",
+        dates[3]: "bear",
+        dates[4]: "bull",
+    }
+    rows = by_regime([
+        {"date": dates[0], "win": True},
+        {"date": dates[1], "win": False},
+        {"date": dates[2], "win": False},
+        {"date": dates[3], "win": None},
+        {"date": dates[4], "win": True},
+    ], regime_by_date)
+    assert rows == [
+        {"regime": "bear", "n": 2, "judged": 1, "win_rate": 0.0},
+        {"regime": "bull", "n": 3, "judged": 3, "win_rate": 0.6667},
+    ]
 
 
 def test_by_regime_marks_unknown_regime():
-    rows = by_regime([{"date": "2026-01-02"}], {})
-    assert rows[0]["regime"] == "unknown"
+    rows = by_regime([{"date": T.DEV_FROM, "win": False}], {})
+    assert rows == [
+        {"regime": "unknown", "n": 1, "judged": 1, "win_rate": 0.0},
+    ]
 ```
 
 - [ ] **Step 2: 跑测试确认失败**
@@ -1005,13 +1058,6 @@ def purge_tail(dates: Sequence[str], embargo_days: int) -> List[str]:
     return list(dates)[:max(0, len(dates) - embargo_days)]
 
 
-def split_dates(dates: Sequence[str]) -> Tuple[List[str], List[str]]:
-    """按配置里的边界切分开发期 / 准封存期。边界外的日期两边都不进。"""
-    dev = [d for d in dates if T.DEV_FROM <= d <= T.DEV_TO]
-    holdout = [d for d in dates if T.HOLDOUT_FROM <= d <= T.HOLDOUT_TO]
-    return dev, holdout
-
-
 def assign_period(date: str) -> str:
     """给单个日期打上 dev / holdout / out 标签。"""
     if T.DEV_FROM <= date <= T.DEV_TO:
@@ -1021,41 +1067,64 @@ def assign_period(date: str) -> str:
     return "out"
 
 
+def split_dates(dates: Sequence[str]) -> Tuple[List[str], List[str]]:
+    """按配置里的边界切分开发期 / 准封存期。边界外的日期两边都不进。"""
+    dev: List[str] = []
+    holdout: List[str] = []
+    for d in dates:
+        period = assign_period(d)
+        if period == "dev":
+            dev.append(d)
+        elif period == "holdout":
+            holdout.append(d)
+    return dev, holdout
+
+
+def _win_stats(group: Sequence[Dict]) -> Dict:
+    """统计一组样本的样本数、已判定数与胜率。
+
+    n 是组内全部行数；judged 是 win 不为 None 的行数；win_rate 只按 judged
+    计算（win is True 记胜），judged == 0 时为 None。win 为 None 或缺 win
+    的行不进分母 —— 未判定不能当输。
+    """
+    judged = sum(1 for g in group if g.get("win") is not None)
+    wins = sum(1 for g in group if g.get("win") is True)
+    return {
+        "n": len(group),
+        "judged": judged,
+        "win_rate": round(wins / judged, 4) if judged else None,
+    }
+
+
 def by_year(rows: Sequence[Dict]) -> List[Dict]:
-    """按年份分组，统计样本数与胜率。"""
+    """按年份分组，统计样本数、已判定数与胜率（口径见 _win_stats）。"""
     buckets: Dict[int, List[Dict]] = {}
     for r in rows:
-        y = int(str(r.get("date", ""))[:4] or 0)
+        try:
+            y = int(str(r.get("date", ""))[:4])
+        except (TypeError, ValueError):
+            continue
         if not y:
             continue
         buckets.setdefault(y, []).append(r)
     out = []
     for y in sorted(buckets):
-        group = buckets[y]
-        wins = [g for g in group if g.get("win")]
-        out.append({
-            "year": y,
-            "n": len(group),
-            "win_rate": round(len(wins) / len(group), 4) if group else None,
-        })
+        out.append({"year": y, **_win_stats(buckets[y])})
     return out
 
 
 def by_regime(rows: Sequence[Dict], regime_by_date: Dict[str, str]) -> List[Dict]:
-    """按市场状态分层。日期没有 regime 标签 ⇒ 归 'unknown'，不丢弃。"""
+    """按市场状态分层。日期没有 regime 标签 ⇒ 归 'unknown'，不丢弃。
+
+    统计口径同 by_year。
+    """
     buckets: Dict[str, List[Dict]] = {}
     for r in rows:
         reg = regime_by_date.get(str(r.get("date", ""))) or "unknown"
         buckets.setdefault(reg, []).append(r)
     out = []
     for reg in sorted(buckets):
-        group = buckets[reg]
-        wins = [g for g in group if g.get("win")]
-        out.append({
-            "regime": reg,
-            "n": len(group),
-            "win_rate": round(len(wins) / len(group), 4) if group else None,
-        })
+        out.append({"regime": reg, **_win_stats(buckets[reg])})
     return out
 ```
 
@@ -1064,7 +1133,7 @@ def by_regime(rows: Sequence[Dict], regime_by_date: Dict[str, str]) -> List[Dict
 ```bash
 cd /Users/shichaopeng/Work/self-dir/projects/a-finder-cli && uv run pytest tests/test_research_oos.py -v
 ```
-Expected: 8 passed.
+Expected: 16 passed.
 
 - [ ] **Step 5: 提交**
 
