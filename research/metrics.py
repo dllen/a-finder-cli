@@ -1,0 +1,155 @@
+# research/metrics.py
+"""5 类胜率 + 13 项风险指标（上游文档 §4）。
+
+⚠️ **「超额」一律以真实沪深300 为基准。**
+`ma_backtest.py` 用「全部 aligned_stocks 等权均值」当基准，实测与真实指数**方向相反**
+（真实 -6.1% vs 等权 +20.4%）⇒ 那个基准不能用于任何超额结论。
+
+⚠️ **算不出来就返回 None**，禁止用 0 冒充（0 只表示「真的是 0」）。
+"""
+from __future__ import annotations
+
+import math
+from typing import Dict, Optional, Sequence
+
+TRADING_DAYS = 252
+
+
+# ---------- 胜率 ----------
+
+def stock_positive_rate(samples: Sequence[Dict]) -> Optional[float]:
+    """股票正收益率：被选股票在持有期内收益率 > 0 的比例。"""
+    vals = [s.get("outcome_pct") for s in samples if s.get("outcome_pct") is not None]
+    if not vals:
+        return None
+    return round(sum(1 for v in vals if v > 0) / len(vals), 4)
+
+
+def stock_excess_rate(samples: Sequence[Dict],
+                      bench_by_date: Dict[str, float]) -> Optional[float]:
+    """股票超额胜率：同期收益高于基准的比例。
+
+    bench_by_date 是「日期 → 基准该期收益」。缺基准的日期直接跳过；
+    一条都缺 ⇒ None。
+    """
+    wins = total = 0
+    for s in samples:
+        ret = s.get("outcome_pct")
+        bench = bench_by_date.get(str(s.get("date", "")))
+        if ret is None or bench is None:
+            continue
+        total += 1
+        if ret > bench:
+            wins += 1
+    if not total:
+        return None
+    return round(wins / total, 4)
+
+
+def portfolio_positive_rate(periods: Sequence[Dict]) -> Optional[float]:
+    """组合正收益期比例：非重叠评估期间组合收益 > 0 的比例。"""
+    vals = [p.get("return") for p in periods if p.get("return") is not None]
+    if not vals:
+        return None
+    return round(sum(1 for v in vals if v > 0) / len(vals), 4)
+
+
+def portfolio_excess_rate(periods: Sequence[Dict]) -> Optional[float]:
+    """组合超额胜率：非重叠期间组合收益超过基准的比例。"""
+    wins = total = 0
+    for p in periods:
+        r, b = p.get("return"), p.get("benchmark_return")
+        if r is None or b is None:
+            continue
+        total += 1
+        if r > b:
+            wins += 1
+    if not total:
+        return None
+    return round(wins / total, 4)
+
+
+# ---------- 风险 ----------
+
+def max_drawdown(series: Sequence[float]) -> Dict:
+    """最大回撤（负数表示回撤幅度），附峰/谷位置。"""
+    if not series:
+        return {"max_drawdown": None, "peak_index": None, "trough_index": None}
+    peak = series[0]
+    peak_i = 0
+    best = 0.0
+    best_peak = best_trough = 0
+    for i, v in enumerate(series):
+        if v > peak:
+            peak, peak_i = v, i
+        dd = (v / peak - 1.0) if peak else 0.0
+        if dd < best:
+            best, best_peak, best_trough = dd, peak_i, i
+    return {"max_drawdown": round(best, 6),
+            "peak_index": best_peak, "trough_index": best_trough}
+
+
+def drawdown_recovery(series: Sequence[float]) -> Optional[int]:
+    """从最深回撤谷底回到前高所需的 K 线数。未恢复 ⇒ None。"""
+    dd = max_drawdown(series)
+    trough = dd["trough_index"]
+    if trough is None:
+        return None
+    peak = series[dd["peak_index"]]
+    for j in range(trough + 1, len(series)):
+        if series[j] >= peak:
+            return j - trough
+    return None
+
+
+def annualized_return(returns: Sequence[float]) -> Optional[float]:
+    """年化收益（几何）。空序列 / 累计亏损到 0 以下 ⇒ None。
+
+    全零收益是 **0.0**（真的没涨没跌），不是 None。
+    """
+    if not returns:
+        return None
+    growth = 1.0
+    for r in returns:
+        growth *= (1.0 + r)
+    if growth <= 0:
+        return None
+    return growth ** (TRADING_DAYS / len(returns)) - 1.0
+
+
+def _std(xs: Sequence[float]) -> Optional[float]:
+    if len(xs) < 2:
+        return None
+    mean = sum(xs) / len(xs)
+    var = sum((x - mean) ** 2 for x in xs) / (len(xs) - 1)
+    return math.sqrt(var)
+
+
+def sharpe(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
+    """年化 Sharpe。波动为 0 ⇒ None。"""
+    if len(returns) < 2:
+        return None
+    sd = _std(returns)
+    if not sd:
+        return None
+    mean = sum(returns) / len(returns)
+    return round((mean - rf / TRADING_DAYS) / sd * math.sqrt(TRADING_DAYS), 4)
+
+
+def sortino(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
+    """年化 Sortino（只惩罚下行波动）。下行波动为 0 ⇒ None。"""
+    if len(returns) < 2:
+        return None
+    downside = [min(0.0, r - rf / TRADING_DAYS) for r in returns]
+    dd = _std(downside)
+    if not dd:
+        return None
+    mean = sum(returns) / len(returns)
+    return round((mean - rf / TRADING_DAYS) / dd * math.sqrt(TRADING_DAYS), 4)
+
+
+def calmar(annual_ret: Optional[float], max_dd: Optional[float]) -> Optional[float]:
+    """Calmar = 年化收益 / |最大回撤|。回撤为 0 ⇒ None。"""
+    if annual_ret is None or not max_dd:
+        return None
+    return round(annual_ret / abs(max_dd), 4)
