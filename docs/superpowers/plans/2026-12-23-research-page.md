@@ -2290,6 +2290,18 @@ def test_degraded_from_promotion_baseline():
     assert st2.state == "ACTIVE"
 
 
+def test_degraded_boundary_is_consistent_across_baselines():
+    """同样跌 5pp（恰等于阈值）必须得到同一状态 —— 不能被浮点误差支配。"""
+    a = derive_state(_ctx(active=True, live_judged=80, live_win_rate=0.35,
+                          promotion_win_rate=0.40, rollback_drop=0.05))
+    b = derive_state(_ctx(active=True, live_judged=80, live_win_rate=0.45,
+                          promotion_win_rate=0.50, rollback_drop=0.05))
+    assert a.state == b.state == "ACTIVE"      # 恰好 5pp：不算「跌破」
+    c = derive_state(_ctx(active=True, live_judged=80, live_win_rate=0.3499,
+                          promotion_win_rate=0.40, rollback_drop=0.05))
+    assert c.state == "DEGRADED"                # 超过 5pp 才 DEGRADED
+
+
 def test_min_live_none_does_not_crash():
     st = derive_state(_ctx(backtested=True, live_judged=25, live_win_rate=0.4,
                            min_live=None))
@@ -2405,9 +2417,13 @@ def derive_state(ctx: Dict) -> StateResult:
 
     # —— DEGRADED：显式标记，或 ACTIVE 且前向胜率跌破晋升基线 ——
     degraded = bool(ctx.get("degraded"))
+    # ⚠️ 用**基点整数**比较，不要用 `win_rate < base - rollback_drop`：
+    # 0.40 - 0.05 == 0.35000000000000003 ⇒ 同样跌 5pp，base=.40 判 DEGRADED、
+    # base=.50 判 ACTIVE（0.50-0.05==0.45）—— 浮点表示让同一个边界行为不一致。
+    # 语义：「跌破」= 跌幅**严格超过** rollback_drop 个基点。
     if (not degraded and ctx.get("active") and base is not None
             and win_rate is not None and judged >= min_live
-            and win_rate < base - rollback_drop):
+            and round((base - win_rate) * 10000) > round(rollback_drop * 10000)):
         degraded = True
 
     if degraded:
@@ -2445,7 +2461,7 @@ def derive_state(ctx: Dict) -> StateResult:
 ```bash
 cd /Users/shichaopeng/Work/self-dir/projects/a-finder-cli && uv run pytest tests/test_research_states.py -v
 ```
-Expected: 19 passed.
+Expected: 20 passed.
 
 - [ ] **Step 5: 提交**
 
