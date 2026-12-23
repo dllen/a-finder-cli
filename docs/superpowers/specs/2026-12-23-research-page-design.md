@@ -422,6 +422,17 @@ REJECTED / SUSPENDED  >  DEGRADED  >  ACTIVE  >  PAPER_TRADING
 
 **基准一律用 `sh000300`**（§3.1）。
 
+⚠️ **「超额」必须是同持有期比较**：`outcome_pct` 是 10 日持有期收益
+（`evolution/labeling.py` 判定），所以基准收益也必须取**同一个持有窗口**
+（信号日 → `exit_date` 的指数涨跌）—— 不是「当天指数日收益」。
+拿 10 日个股收益比 1 日指数收益会把超额胜率抬到接近 100%。
+
+**组合评估期（cohort）**：把准封存期的交易日按**每 10 个交易日一段**切成互不重叠的 cohort。
+每期的 `return` = 该 cohort 内所有已判定样本 outcome_pct 的均值；
+`benchmark_return` = 该 cohort 内样本「同持有期指数收益」的均值。
+年化/Shaper/Sortino 的期数用 `252 / 10 = 25.2` 期/年（不是 252）—— 否则 0.5%/10日
+会被年化成 +250% 而不是约 +13%。
+
 ### 7.2 持有周期
 
 上游文档要求 20/60/120/250 交易日。**一期只有 10 日**（`evolution/labeling.MAX_HOLD = 10`，

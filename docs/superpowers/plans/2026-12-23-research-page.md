@@ -2737,6 +2737,55 @@ cd /Users/shichaopeng/Work/self-dir/projects/a-finder-cli && git add pick_histor
 
 ---
 
+### Task 11 前置（必读，动手前先做）：同持有期基准 + 非重叠期间
+
+⚠️ code-quality 审查发现的口径 bug —— **不修就会算出假数字**。
+
+- 计划原稿的 `_bench_returns()` 产出的是**指数日收益** `{date: 当日收益}`，
+  而 `outcome_pct` 是 **10 日持有期收益**（`evolution/labeling.py` 判定）。
+  两者直接比 ⇒「10 日个股收益 vs 1 日指数收益」⇒ 超额胜率会被抬到接近 100%。
+- `_periods()` 把每个信号日的 10 日均值当成「非重叠期间」逐日排列，再按 252 一期一日年化
+  ⇒ 0.5%/10日 → 1.005^252 ≈ +250%（应为约 +13%）。
+
+**三处要改（都在 Task 11 之前）：**
+
+#### (a) `db_repository.get_judged_pick_samples` + `research/loader.py`：给 Sample 补 `exit_date`
+
+1. `db_repository.get_judged_pick_samples` 的 SELECT 加上 `exit_date`，keys 元组也加上
+   `"exit_date"`（**两处必须同序**）。
+2. `research/loader.py` 的 `Sample` dataclass 加 `exit_date: Optional[str]`；
+   `Sample(...)` 构造时传 `exit_date=r["exit_date"]`。
+3. 补测试：test_research_loader.py 断言 `ctx.samples[0].exit_date == "2026-01-09"`（seed 值）。
+
+#### (b) `research/metrics.py`：三个年化函数加 `periods_per_year` 参数
+
+252 的假设是「一期 = 一个交易日」；现在「一期」是一个 **10 日 cohort** ⇒ 每年 252/10 = 25.2 期。
+默认保持 252（不破坏既有测试）：
+
+```python
+def annualized_return(returns, periods_per_year: float = TRADING_DAYS) -> Optional[float]:
+    ...
+    return growth ** (periods_per_year / periods) - 1.0
+
+def sharpe(returns, rf: float = 0.0, periods_per_year: float = TRADING_DAYS) -> Optional[float]:
+    ...
+    return round((mean - rf / periods_per_year) / sd * math.sqrt(periods_per_year), 4)
+
+def sortino(returns, rf: float = 0.0, periods_per_year: float = TRADING_DAYS) -> Optional[float]:
+    ...（同 sharpe 的 periods_per_year 处理）
+```
+
+补测试：`annualized_return([0.01] * 25, periods_per_year=25.2) == pytest.approx(1.01 ** 25.2 - 1)`。
+
+#### (c) `scripts/generate_research.py` 里把口径写死成常量
+
+```python
+HOLDING_DAYS = 10                    # = T.EMBARGO_DAYS = evolution/labeling.MAX_HOLD
+PERIODS_PER_YEAR = 252 / HOLDING_DAYS  # 25.2：一个「期」= 一个 10 日 cohort
+```
+
+---
+
 ### Task 11: `scripts/generate_research.py` —— 生成 `research.json`
 
 **Files:**
@@ -2769,17 +2818,21 @@ def _seed(tmp_path):
         labeled_at TEXT, exit_reason TEXT);
     CREATE TABLE index_prices (code TEXT, date TEXT, close REAL, source TEXT);
     CREATE TABLE market_regime_daily (date TEXT, regime TEXT, confidence REAL, source TEXT);
-    CREATE TABLE strategy_config (version TEXT, created_at TEXT, status TEXT,
-        active TEXT, ratios TEXT, metrics TEXT, reason TEXT);
+    CREATE TABLE strategy_config (
+        version INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL, active_json TEXT NOT NULL,
+        ratios_json TEXT NOT NULL, metrics_json TEXT,
+        status TEXT NOT NULL, reason TEXT DEFAULT '');
     CREATE TABLE hs300_constituents (code TEXT, name TEXT, exchange TEXT, updated_at TEXT);
     CREATE TABLE daily_prices (code TEXT, trade_date TEXT, close REAL,
         open REAL, high REAL, low REAL, volume REAL, amount REAL, adj_basis TEXT);
     """)
     conn.execute("INSERT INTO index_prices VALUES ('sh000300','2026-01-02',100.0,'t')")
     conn.execute("INSERT INTO index_prices VALUES ('sh000300','2026-01-03',101.0,'t')")
+    conn.execute("INSERT INTO index_prices VALUES ('sh000300','2026-01-09',105.0,'t')")
     conn.execute("INSERT INTO market_regime_daily VALUES ('2026-01-02','bull',0.8,'t')")
-    conn.execute("INSERT INTO strategy_config VALUES "
-                 "('v1','2026-01-01','champion','[\"回调买入\"]','{}','{}','x')")
+    conn.execute("INSERT INTO strategy_config (created_at, active_json, ratios_json, "
+                 "status) VALUES ('2026-01-01T00:00:00', '[\"回调买入\"]', '{}', 'champion')")
     for d, o in (("2026-01-02", 0.10), ("2026-01-03", -0.05)):
         conn.execute(
             "INSERT INTO pick_outcomes VALUES (?, 'live', '000001', '回调买入', 'x', "
@@ -2839,6 +2892,34 @@ def test_total_recomputable_from_dimensions(tmp_path):
         assert abs(total - s["score"]["total"]) < 0.15, s["display_name"]
         cov = round(sum(d["weight"] * d["coverage"] for d in dims), 4)
         assert abs(cov - s["score"]["coverage"]) < 0.01, s["display_name"]
+
+
+def test_bench_return_uses_same_holding_window():
+    """超额基准必须是**同持有期**（entry → exit）的指数收益，不是当日指数收益。"""
+    import generate_research as gr
+    close = {"2026-01-02": 100.0, "2026-01-05": 105.0, "2026-01-09": 110.0}
+    assert gr._bench_return(close, "2026-01-02", "2026-01-09") == pytest.approx(0.10)
+    assert gr._bench_return(close, "2026-01-02", "2026-01-02") == 0.0
+    assert gr._bench_return(close, "2026-01-02", "2099-01-01") is None   # 缺日期 ⇒ None
+    assert gr._bench_return(close, "", "2026-01-09") is None
+
+
+def test_periods_are_non_overlapping_cohorts():
+    """评估期是互不重叠的 10 日 cohort —— 不是「每天一期」的重复计数。"""
+    import generate_research as gr
+    from research.loader import Sample
+
+    dates = [f"2026-01-{i:02d}" for i in range(1, 13)]       # 12 个交易日
+    samples = [
+        Sample(date=d, source="live", code="000001", strategy="回调买入",
+               kind="买入信号", score=1.0, buy=1.0, stop=1.0, target=1.0,
+               outcome_pct=0.01, win=True, exit_reason="target", exit_date=d)
+        for d in dates
+    ]
+    close = {d: 100.0 for d in dates}
+    periods = gr._periods(samples, close, dates)
+    assert [p["n"] for p in periods] == [10, 2]             # 10 日一段，不重叠
+    assert periods[1]["from"] > periods[0]["to"]
 
 
 def test_unavailable_values_are_null_not_zero(tmp_path):
@@ -2934,33 +3015,89 @@ SCHEMA_VERSION = "1.0"
 BENCHMARK_ID = "sh000300"
 
 
-def _bench_returns(benchmark):
-    """指数日线 → {日期: 当日收益}。"""
-    out = {}
-    for i in range(1, len(benchmark)):
-        d, prev = benchmark[i][0], benchmark[i - 1][1]
-        if prev:
-            out[d] = benchmark[i][1] / prev - 1.0
-    return out
+HOLDING_DAYS = 10                       # = T.EMBARGO_DAYS = evolution/labeling.MAX_HOLD
+PERIODS_PER_YEAR = 252 / HOLDING_DAYS   # 25.2：一个「期」= 一个 10 日 cohort
 
 
-def _periods(samples, bench_by_date):
-    """按日聚合组合收益（非重叠评估期）。"""
+def _index_close(benchmark):
+    """[(date, close)] → {date: close}。"""
+    return {d: c for d, c in benchmark}
+
+
+def _bench_return(close_by_date, start, end):
+    """同持有期的基准收益 = 指数在 [start, end] 的涨跌。
+
+    ⚠️ 必须用**同一个持有窗口**：outcome_pct 是 10 日持有期收益，
+    拿它与「当天指数日收益」比会把超额胜率抬到接近 100%。
+    exit_date 缺失或指数缺该日 ⇒ None（跳过，不当 0）。
+    """
+    if not start or not end:
+        return None
+    a = close_by_date.get(start)
+    b = close_by_date.get(end)
+    if a is None or b is None or not a:
+        return None
+    return b / a - 1.0
+
+
+def _periods(samples, close_by_date, holdout_dates):
+    """非重叠评估期（cohort）：每 HOLDING_DAYS 个交易日一段。
+
+    每期：from / to / return / benchmark_return / n
+      return           = 该 cohort 内所有已判定样本 outcome_pct 的均值
+      benchmark_return = 该 cohort 内样本「同持有期指数收益」的均值
+    """
     by_date = {}
     for s in samples:
         by_date.setdefault(s.date, []).append(s)
+    dates = sorted(holdout_dates)
     periods = []
-    for d in sorted(by_date):
-        rets = [s.outcome_pct for s in by_date[d] if s.outcome_pct is not None]
-        if not rets:
+    for i in range(0, len(dates), HOLDING_DAYS):
+        cohort = dates[i:i + HOLDING_DAYS]
+        rows = [s for d in cohort for s in by_date.get(d, [])
+                if s.outcome_pct is not None]
+        if not rows:
             continue
+        brets = [_bench_return(close_by_date, s.date, s.exit_date) for s in rows]
+        brets = [b for b in brets if b is not None]
         periods.append({
-            "date": d,
-            "return": sum(rets) / len(rets),
-            "benchmark_return": bench_by_date.get(d),
-            "n": len(rets),
+            "from": cohort[0], "to": cohort[-1],
+            "return": sum(s.outcome_pct for s in rows) / len(rows),
+            "benchmark_return": (sum(brets) / len(brets)) if brets else None,
+            "n": len(rows),
         })
     return periods
+
+
+def _stock_excess(samples, close_by_date):
+    """股票超额胜率：outcome_pct > 同持有期指数收益 的比例。"""
+    wins = total = 0
+    for s in samples:
+        if s.outcome_pct is None:
+            continue
+        b = _bench_return(close_by_date, s.date, s.exit_date)
+        if b is None:
+            continue
+        total += 1
+        if s.outcome_pct > b:
+            wins += 1
+    return round(wins / total, 4) if total else None
+
+
+def _mean_excess(samples, close_by_date):
+    """平均超额收益 = mean(outcome_pct) − mean(同持有期基准收益)。"""
+    rets, brets = [], []
+    for s in samples:
+        if s.outcome_pct is None:
+            continue
+        b = _bench_return(close_by_date, s.date, s.exit_date)
+        if b is None:
+            continue
+        rets.append(s.outcome_pct)
+        brets.append(b)
+    if not rets:
+        return None
+    return round(sum(rets) / len(rets) - sum(brets) / len(brets), 6)
 
 
 def _turnover_cost(portfolio_by_date, commission=0.00025, stamp=0.001, slippage=0.001):
@@ -3007,7 +3144,7 @@ def _dataset_version(conn) -> str:
 def build_payload(db_path: str) -> dict:
     """组装 research.json 的内容。**纯计算，不写文件。**"""
     ctx = load_all(db_path)
-    bench_by_date = _bench_returns(ctx.benchmark)
+    close_by_date = _index_close(ctx.benchmark)
 
     # ---- 按规范策略聚合样本 ----
     by_sid = {}
@@ -3033,24 +3170,21 @@ def build_payload(db_path: str) -> dict:
         dev = [s for s in samples if assign_period(s.date) == "dev"]
         holdout = [s for s in samples if assign_period(s.date) == "holdout"]
 
-        holdout_rets = [s.outcome_pct for s in holdout if s.outcome_pct is not None]
-        holdout_excess = None
-        if holdout_rets:
-            bench_vals = [bench_by_date.get(s.date) for s in holdout
-                          if s.outcome_pct is not None]
-            bench_vals = [b for b in bench_vals if b is not None]
-            if bench_vals:
-                holdout_excess = round(
-                    (sum(holdout_rets) / len(holdout_rets)) - (sum(bench_vals) / len(bench_vals)), 6)
+        holdout_dates = sorted({s.date for s in holdout})
+        holdout_excess = _mean_excess(holdout, close_by_date)
 
-        periods = _periods(holdout, bench_by_date)
-        series = [1.0]
-        for p in periods:
-            series.append(series[-1] * (1.0 + (p["return"] or 0.0)))
+        periods = _periods(holdout, close_by_date, holdout_dates)
         period_rets = [p["return"] for p in periods if p["return"] is not None]
-        ann = annualized_return(period_rets)
-        dd = max_drawdown(series)
-        holdout_sharpe = sharpe(period_rets)
+        if period_rets:
+            series = [1.0]
+            for r in period_rets:
+                series.append(series[-1] * (1.0 + r))
+            dd = max_drawdown(series)
+        else:
+            series = []
+            dd = {"max_drawdown": None, "peak_index": None, "trough_index": None}
+        ann = annualized_return(period_rets, PERIODS_PER_YEAR)
+        holdout_sharpe = sharpe(period_rets, periods_per_year=PERIODS_PER_YEAR)
 
         turn, cost = _turnover_cost(ctx.portfolios.get(d.strategy_id, {}))
 
@@ -3066,7 +3200,7 @@ def build_payload(db_path: str) -> dict:
             "regime_win_rate": (sum(r["win_rate"] for r in regime_rows) / len(regime_rows))
                                if regime_rows and all(r["win_rate"] is not None for r in regime_rows) else None,
             "max_drawdown": dd["max_drawdown"],
-            "sortino": sortino(period_rets),
+            "sortino": sortino(period_rets, periods_per_year=PERIODS_PER_YEAR),
             "recovery_days": drawdown_recovery(series),
             "turnover": turn,
             "cost": cost,
@@ -3136,10 +3270,13 @@ def build_payload(db_path: str) -> dict:
 
         dev_samples = [s for s in samples if assign_period(s.date) == "dev"]
         holdout_samples = [s for s in samples if assign_period(s.date) == "holdout"]
-        bench_vals = [bench_by_date.get(s.date) for s in holdout_samples
-                      if s.outcome_pct is not None]
-        bench_vals = [b for b in bench_vals if b is not None]
-        holdout_rets = [s.outcome_pct for s in holdout_samples if s.outcome_pct is not None]
+        holdout_hdates = sorted({s.date for s in holdout_samples})
+        h_periods = _periods(holdout_samples, close_by_date, holdout_hdates)
+        h_rets = [p["return"] for p in h_periods if p["return"] is not None]
+        h_brets = [p["benchmark_return"] for p in h_periods
+                   if p.get("benchmark_return") is not None]
+        h_ann = annualized_return(h_rets, PERIODS_PER_YEAR)
+        h_bann = annualized_return(h_brets, PERIODS_PER_YEAR)
 
         strategies.append({
             "strategy_id": sid,
@@ -3170,30 +3307,22 @@ def build_payload(db_path: str) -> dict:
             "win_rates": {
                 "stock_positive": stock_positive_rate(
                     [{"outcome_pct": s.outcome_pct} for s in holdout_samples]),
-                "stock_excess": stock_excess_rate(
-                    [{"date": s.date, "outcome_pct": s.outcome_pct}
-                     for s in holdout_samples], bench_by_date),
-                "portfolio_positive_period": portfolio_positive_rate(
-                    _periods(holdout_samples, bench_by_date)),
-                "portfolio_excess": portfolio_excess_rate(
-                    _periods(holdout_samples, bench_by_date)),
+                "stock_excess": _stock_excess(holdout_samples, close_by_date),
+                "portfolio_positive_period": portfolio_positive_rate(h_periods),
+                "portfolio_excess": portfolio_excess_rate(h_periods),
                 "probability_calibration": None,
                 "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+                "n_periods": len(h_periods),
             },
             "risk": {
-                "annual_return": annualized_return(
-                    [p["return"] for p in _periods(holdout_samples, bench_by_date)
-                     if p["return"] is not None]),
-                "annual_excess": None,
+                "annual_return": h_ann,
+                "annual_excess": (None if h_ann is None or h_bann is None
+                                  else round(h_ann - h_bann, 4)),
                 "max_drawdown": m["max_drawdown"],
                 "annual_vol": None,
                 "sharpe": m["oos_sharpe"],
                 "sortino": m["sortino"],
-                "calmar": calmar(
-                    annualized_return([p["return"] for p in
-                                       _periods(holdout_samples, bench_by_date)
-                                       if p["return"] is not None]),
-                    m["max_drawdown"]),
+                "calmar": calmar(h_ann, m["max_drawdown"]),
                 "turnover": m["turnover"],
                 "cost": m["cost"],
                 "cost_note": ("按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）"
@@ -3317,7 +3446,7 @@ if __name__ == "__main__":
 ```bash
 cd /Users/shichaopeng/Work/self-dir/projects/a-finder-cli && uv run pytest tests/test_research_export.py -v
 ```
-Expected: 6 passed.
+Expected: 8 passed.
 
 - [ ] **Step 5: 在真实库上跑一次**
 
