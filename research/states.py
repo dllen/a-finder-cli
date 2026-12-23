@@ -83,9 +83,13 @@ def derive_state(ctx: Dict) -> StateResult:
 
     # —— DEGRADED：显式标记，或 ACTIVE 且前向胜率跌破晋升基线 ——
     degraded = bool(ctx.get("degraded"))
+    # ⚠️ 用**基点整数**比较，不要用 `win_rate < base - rollback_drop`：
+    # 0.40 - 0.05 == 0.35000000000000003 ⇒ 同样跌 5pp，base=.40 判 DEGRADED、
+    # base=.50 判 ACTIVE（0.50-0.05==0.45）—— 浮点表示让同一个边界行为不一致。
+    # 语义：「跌破」= 跌幅**严格超过** rollback_drop 个基点。
     if (not degraded and ctx.get("active") and base is not None
             and win_rate is not None and judged >= min_live
-            and win_rate < base - rollback_drop):
+            and round((base - win_rate) * 10000) > round(rollback_drop * 10000)):
         degraded = True
 
     if degraded:

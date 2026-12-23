@@ -118,6 +118,18 @@ def test_degraded_from_promotion_baseline():
     assert st2.state == "ACTIVE"
 
 
+def test_degraded_boundary_is_consistent_across_baselines():
+    """同样跌 5pp（恰等于阈值）必须得到同一状态 —— 不能被浮点误差支配。"""
+    a = derive_state(_ctx(active=True, live_judged=80, live_win_rate=0.35,
+                          promotion_win_rate=0.40, rollback_drop=0.05))
+    b = derive_state(_ctx(active=True, live_judged=80, live_win_rate=0.45,
+                          promotion_win_rate=0.50, rollback_drop=0.05))
+    assert a.state == b.state == "ACTIVE"      # 恰好 5pp：不算「跌破」
+    c = derive_state(_ctx(active=True, live_judged=80, live_win_rate=0.3499,
+                          promotion_win_rate=0.40, rollback_drop=0.05))
+    assert c.state == "DEGRADED"                # 超过 5pp 才 DEGRADED
+
+
 def test_min_live_none_does_not_crash():
     st = derive_state(_ctx(backtested=True, live_judged=25, live_win_rate=0.4,
                            min_live=None))
