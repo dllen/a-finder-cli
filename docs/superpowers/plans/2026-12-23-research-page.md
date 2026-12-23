@@ -2445,7 +2445,7 @@ def derive_state(ctx: Dict) -> StateResult:
 ```bash
 cd /Users/shichaopeng/Work/self-dir/projects/a-finder-cli && uv run pytest tests/test_research_states.py -v
 ```
-Expected: 18 passed.
+Expected: 19 passed.
 
 - [ ] **Step 5: 提交**
 
