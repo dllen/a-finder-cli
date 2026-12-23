@@ -25,6 +25,8 @@ GATE_IDS = (
     "no_unexplained_anomaly",
 )
 
+VALID_RESULTS = ("PASS", "FAIL", "PARTIAL", "UNAVAILABLE")
+
 
 @dataclass
 class GateResult:
@@ -34,6 +36,10 @@ class GateResult:
     needs: Optional[str] = None
     unavailable_sub: List[str] = field(default_factory=list)
     evidence: Dict = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.result not in VALID_RESULTS:
+            raise ValueError(f"未知的门槛结果: {self.result!r}")
 
 
 @dataclass
@@ -52,13 +58,18 @@ class GateReport:
 
     @property
     def eligible(self) -> bool:
-        """**只有 FAIL 排除**。"""
+        """**只有 FAIL 排除**；不是完整六项的报告不可排名。"""
+        if len(self.gates) != len(GATE_IDS):
+            return False
+        if {g.id for g in self.gates} != set(GATE_IDS):
+            return False
         return not any(g.result == "FAIL" for g in self.gates)
 
     def summary(self) -> Dict:
         c = {"pass": 0, "fail": 0, "partial": 0, "unavailable": 0}
         for g in self.gates:
-            c[g.result.lower()] += 1
+            key = g.result.lower()
+            c[key] = c.get(key, 0) + 1
         c["eligible"] = self.eligible
         return c
 
@@ -79,11 +90,21 @@ def evaluate_gates(ctx: Dict) -> GateReport:
     g: List[GateResult] = []
 
     # 1) 数据质量与时点检查
-    if not ctx.get("data_quality_ok", False):
+    data_quality_ok = ctx.get("data_quality_ok")
+    fundamental = ctx.get("fundamental_strategy")
+    if data_quality_ok is None:
+        g.append(GateResult("data_quality", "UNAVAILABLE",
+                            reason="数据质量检查未执行",
+                            needs="补足数据质量与时点检查结果（data_quality_ok）"))
+    elif not data_quality_ok:
         g.append(GateResult("data_quality", "FAIL",
                             reason="行情数据质量或时点检查未通过",
                             needs="修复行情缺口与复权口径混用"))
-    elif ctx.get("fundamental_strategy"):
+    elif fundamental is None:
+        g.append(GateResult("data_quality", "UNAVAILABLE",
+                            reason="未说明策略是否依赖基本面因子",
+                            needs="声明策略类型（fundamental_strategy）"))
+    elif fundamental:
         g.append(GateResult(
             "data_quality", "PARTIAL",
             reason="基本面因子无 available_at/公告日，时点不可验证",
@@ -94,11 +115,15 @@ def evaluate_gates(ctx: Dict) -> GateReport:
                             evidence={"kind": "纯行情因子"}))
 
     # 2) 扣成本后封存样本外有经济意义
-    excess, thr = ctx.get("oos_excess"), ctx.get("oos_threshold", 0.0)
+    excess, thr = ctx.get("oos_excess"), ctx.get("oos_threshold")
     if excess is None:
         g.append(GateResult("oos_economic", "UNAVAILABLE",
                             reason="无样本外结果（样本不足或基准缺失）",
                             needs="补足已判定样本 + index_prices 基准"))
+    elif thr is None:
+        g.append(GateResult("oos_economic", "UNAVAILABLE",
+                            reason="样本外超额收益阈值不可得",
+                            needs="设定 oos_threshold（超额收益阈值）"))
     elif excess > thr:
         g.append(GateResult("oos_economic", "PASS",
                             evidence={"oos_excess": excess, "threshold": thr}))
@@ -133,10 +158,10 @@ def evaluate_gates(ctx: Dict) -> GateReport:
                             reason="无法做参数扰动测试", needs="策略参数可配置化"))
     elif ctx.get("param_robust"):
         g.append(GateResult("param_robustness", "PASS",
-                            evidence={"perturbation": "±20%"}))
+                            evidence={"param_robust": True}))
     else:
         g.append(GateResult("param_robustness", "FAIL",
-                            reason="参数扰动 ±20% 后结论翻转"))
+                            reason="参数扰动后结论翻转（调用方判定）"))
 
     # 5) 组合容量与换手可行
     turn, limit = ctx.get("turnover"), ctx.get("turnover_limit")
@@ -164,7 +189,12 @@ def evaluate_gates(ctx: Dict) -> GateReport:
                             evidence={"turnover": turn, "capacity": cap}))
 
     # 6) 无未解释的重大回测异常
-    if ctx.get("anomaly"):
+    anomaly = ctx.get("anomaly")
+    if anomaly is None:
+        g.append(GateResult("no_unexplained_anomaly", "UNAVAILABLE",
+                            reason="未提供回测异常检查结果",
+                            needs="人工复核并标记是否存在未解释异常（anomaly）"))
+    elif anomaly:
         g.append(GateResult("no_unexplained_anomaly", "FAIL",
                             reason="存在未解释的重大回测异常"))
     else:
