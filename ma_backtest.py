@@ -2,7 +2,7 @@ import argparse
 import os
 import random
 from dataclasses import replace
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from candidate_rules import (
     DEFAULT_STRATEGY_RATIOS,
@@ -12,11 +12,64 @@ from candidate_rules import (
     select_candidates_with_quota,
 )
 from market_regime import detect_regime
-from db_repository import open_db
+from db_repository import get_index_series, open_db
 from domain_models import Stock
 from formatter import format_table
 from market_data import build_market, build_market_from_db
 from view_models import build_ma_picks_rows
+
+
+# 真实沪深300 的收盘价，按「与 aligned_stocks 尾部等长」的窗口对齐。
+# main() 通过 set_benchmark_closes(load_benchmark_closes(...)) 设置；
+# 没有设置 / 为空时 run_backtest 会明确 SystemExit，**绝不**回退等权均价代理。
+BENCHMARK_CLOSES: Optional[List[Optional[float]]] = None
+
+
+def set_benchmark_closes(closes: Optional[List[Optional[float]]]) -> None:
+    """设置回测基准（真实沪深300 收盘价，尾部对齐）。
+
+    ⚠️ 这是模块级状态：main() 设置一次后 optimize_* / tune_* 都复用。
+    传 None 清除（测试用）。
+    """
+    global BENCHMARK_CLOSES
+    BENCHMARK_CLOSES = list(closes) if closes is not None else None
+
+
+def load_benchmark_closes(db_path: str, stocks: List[Stock]) -> List[Optional[float]]:
+    """从 index_prices 取真实沪深300，对齐到回测窗口的每个交易日。
+
+    返回与「aligned_stocks 的 prices」等长的列表；None 表示该日无基准
+    （日期对不上或 index 根数不够），调用方会跳过该期并计数，绝不当成 0 收益。
+    没有任何指数数据时明确 SystemExit。
+    """
+    valid_stocks = [s for s in stocks if len(s.prices) >= 221 and len(s.prices) == len(s.volumes)]
+    if not valid_stocks:
+        return []
+    aligned_len = min(len(s.prices) for s in valid_stocks)
+    conn = open_db(db_path)
+    try:
+        series = get_index_series(conn)
+        if not series:
+            raise SystemExit(
+                "index_prices 为空：先跑 `python3 scripts/sync_index_prices.py --db %s`。"
+                "**禁止**退回等权均价代理（方向相反，比不用更糟）。" % db_path
+            )
+        bench_by_date = dict(series)
+        anchor = next(s for s in valid_stocks if len(s.prices) == aligned_len)
+        rows = conn.execute(
+            "SELECT trade_date FROM daily_prices WHERE code = ? "
+            "ORDER BY trade_date DESC LIMIT ?",
+            (anchor.code, aligned_len),
+        ).fetchall()
+    finally:
+        conn.close()
+    if len(rows) == aligned_len:
+        dates = [str(row[0]) for row in reversed(rows)]
+        return [bench_by_date.get(date) for date in dates]
+    # 没有 daily_prices 可用于对日期（例如合成数据）⇒ 按最后 aligned_len 个收盘价。
+    if len(series) < aligned_len:
+        return [None] * (aligned_len - len(series)) + [float(close) for _, close in series]
+    return [float(close) for _, close in series[-aligned_len:]]
 
 
 def load_stocks(db_path: str) -> List[Stock]:
@@ -204,6 +257,8 @@ def empty_result() -> Dict[str, float]:
         "annualized_return": 0.0,
         "benchmark_return": 0.0,
         "excess_return": 0.0,
+        "benchmark_days": 0.0,
+        "benchmark_missing_days": 0.0,
         "win_rate": 0.0,
         "avg_daily_return": 0.0,
         "avg_daily_picks": 0.0,
@@ -282,8 +337,22 @@ def run_backtest(
     end_upper = aligned_len - end_shift_days - 1
     if start_idx < 219 or end_upper <= start_idx:
         return empty_result()
+    benchmark_source = BENCHMARK_CLOSES
+    if not benchmark_source:
+        raise SystemExit(
+            "index_prices 为空：先跑 `python3 scripts/sync_index_prices.py --db <db>`。"
+            "**禁止**退回等权均价代理（方向相反，比不用更糟）。"
+        )
+    # 只和 aligned_stocks 的尾部对齐；index 根数不够时前面是 None（跳过并计数），
+    # 不拿更早的收盘价硬顶。
+    if len(benchmark_source) >= aligned_len:
+        window_benchmark = list(benchmark_source[-aligned_len:])
+    else:
+        window_benchmark = [None] * (aligned_len - len(benchmark_source)) + list(benchmark_source)
     strategy_equity = 1.0
     benchmark_equity = 1.0
+    benchmark_days = 0
+    benchmark_missing_days = 0
     position_days = 0
     win_days = 0
     total_daily_return = 0.0
@@ -353,8 +422,22 @@ def run_backtest(
         strategy_equity *= 1 + daily_return
         total_daily_return += daily_return
         total_exposure += exposure
-        benchmark_daily_return = sum(stock.prices[end_idx + 1] / stock.prices[end_idx] - 1 for stock in aligned_stocks) / len(aligned_stocks)
-        benchmark_equity *= 1 + benchmark_daily_return
+        # 基准：**真实沪深300**，不再是「全部 aligned_stocks 等权均价」。
+        # 旧代理与真实指数方向相反（真实 -6.1% vs 等权 +20.4%），
+        # 所有「超额收益」结论都不可信 —— 见 spec §3.1。
+        bench_prev = window_benchmark[end_idx]
+        bench_next = window_benchmark[end_idx + 1]
+        if bench_prev is None or bench_next is None or bench_prev <= 0 or bench_next <= 0:
+            benchmark_missing_days += 1
+        else:
+            benchmark_equity *= bench_next / bench_prev
+            benchmark_days += 1
+    if benchmark_days == 0:
+        raise SystemExit(
+            "index_prices 没有覆盖回测窗口的可用收盘价（缺 %d 天）：先跑 "
+            "`python3 scripts/sync_index_prices.py --db <db>` 回填足够的历史。"
+            % benchmark_missing_days
+        )
     total_return = strategy_equity - 1
     benchmark_return = benchmark_equity - 1
     annualized_return = (strategy_equity ** (240 / actual_days) - 1) if actual_days > 0 and strategy_equity > 0 else 0.0
@@ -366,6 +449,8 @@ def run_backtest(
         "annualized_return": annualized_return,
         "benchmark_return": benchmark_return,
         "excess_return": total_return - benchmark_return,
+        "benchmark_days": float(benchmark_days),
+        "benchmark_missing_days": float(benchmark_missing_days),
         "win_rate": (win_days / position_days) if position_days else 0.0,
         "avg_daily_return": (total_daily_return / position_days) if position_days else 0.0,
         "avg_daily_picks": total_daily_picks / actual_days,
@@ -567,6 +652,7 @@ def main() -> None:
     strategy_ratios = parse_quota_ratios(args.quota)
     stocks = load_stocks(args.db)
     lows_map = load_daily_lows(stocks, args.db)
+    set_benchmark_closes(load_benchmark_closes(args.db, stocks))
     picks_rows = build_ma_picks_rows(stocks, args.top, strategy_ratios)
     print(f"均线选股结果 Top {args.top}")
     if picks_rows:
