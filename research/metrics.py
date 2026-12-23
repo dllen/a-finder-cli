@@ -6,6 +6,11 @@
 （真实 -6.1% vs 等权 +20.4%）⇒ 那个基准不能用于任何超额结论。
 
 ⚠️ **算不出来就返回 None**，禁止用 0 冒充（0 只表示「真的是 0」）。
+
+单位契约（全模块统一）：
+- 收益一律是**小数**：0.05 = +5%（`outcome_pct` 虽带 `_pct` 也是小数，不是 5.0）。
+- `bench_by_date` 是「日期 → **同持有期**基准收益」的小数，不是日收益、不是收盘价。
+- `annualized_return` / `sharpe` / `sortino` 的 252 假设「一期 = 一个交易日」。
 """
 from __future__ import annotations
 
@@ -21,7 +26,10 @@ _VOL_EPS = 1e-15
 # ---------- 胜率 ----------
 
 def stock_positive_rate(samples: Sequence[Dict]) -> Optional[float]:
-    """股票正收益率：被选股票在持有期内收益率 > 0 的比例。"""
+    """股票正收益率：被选股票在持有期内收益率 > 0 的比例。
+
+    `outcome_pct` 是小数收益（0.05 = +5%）。
+    """
     vals = [s.get("outcome_pct") for s in samples if s.get("outcome_pct") is not None]
     if not vals:
         return None
@@ -32,8 +40,9 @@ def stock_excess_rate(samples: Sequence[Dict],
                       bench_by_date: Dict[str, float]) -> Optional[float]:
     """股票超额胜率：同期收益高于基准的比例。
 
-    bench_by_date 是「日期 → 基准该期收益」。缺基准的日期直接跳过；
-    一条都缺 ⇒ None。
+    `outcome_pct` 与 `bench_by_date` 的值都必须是**同持有期**的小数收益
+    （0.05 = +5%）；`bench_by_date` 是「日期 → 基准该期收益」，不是日收益、
+    也不是收盘价。缺基准的日期直接跳过；一条都缺 ⇒ None。
     """
     wins = total = 0
     for s in samples:
@@ -50,7 +59,10 @@ def stock_excess_rate(samples: Sequence[Dict],
 
 
 def portfolio_positive_rate(periods: Sequence[Dict]) -> Optional[float]:
-    """组合正收益期比例：非重叠评估期间组合收益 > 0 的比例。"""
+    """组合正收益期比例：非重叠评估期间组合收益 > 0 的比例。
+
+    `return` 是小数收益（0.05 = +5%）。
+    """
     vals = [p.get("return") for p in periods if p.get("return") is not None]
     if not vals:
         return None
@@ -58,7 +70,10 @@ def portfolio_positive_rate(periods: Sequence[Dict]) -> Optional[float]:
 
 
 def portfolio_excess_rate(periods: Sequence[Dict]) -> Optional[float]:
-    """组合超额胜率：非重叠期间组合收益超过基准的比例。"""
+    """组合超额胜率：非重叠期间组合收益超过基准的比例。
+
+    `return` / `benchmark_return` 是同一期间的小数收益（0.05 = +5%）。
+    """
     wins = total = 0
     for p in periods:
         r, b = p.get("return"), p.get("benchmark_return")
@@ -111,7 +126,8 @@ def drawdown_recovery(series: Sequence[float]) -> Optional[int]:
 def annualized_return(returns: Sequence[float]) -> Optional[float]:
     """年化收益（几何）。空序列 / 累计亏损到 0 以下 ⇒ None。
 
-    全零收益是 **0.0**（真的没涨没跌），不是 None。
+    假设「一期 = 一个交易日」（252 期/年）。全零收益是 **0.0**
+    （真的没涨没跌），不是 None。不四舍五入（保持与手算公式一致）。
     """
     if not returns:
         return None
@@ -132,7 +148,10 @@ def _std(xs: Sequence[float]) -> Optional[float]:
 
 
 def sharpe(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
-    """年化 Sharpe。波动为 0 ⇒ None。"""
+    """年化 Sharpe。波动为 0 ⇒ None。假设「一期 = 一个交易日」（252）。
+
+    `returns` 是小数收益；`rf` 是年化无风险利率，每期扣 `rf / 252`。
+    """
     if len(returns) < 2:
         return None
     sd = _std(returns)
@@ -146,7 +165,8 @@ def sortino(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
     """年化 Sortino（只惩罚下行波动）。下行波动为 0 ⇒ None。
 
     口径：先取 `min(0, r - rf/252)` 得到含 0 的下行序列，再取它的**样本 std**
-    （n-1），不是教科书的目标半方差 RMS。
+    （n-1），不是教科书的目标半方差 RMS。假设「一期 = 一个交易日」（252）；
+    `returns` 是小数收益。
     """
     if len(returns) < 2:
         return None
@@ -159,7 +179,10 @@ def sortino(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
 
 
 def calmar(annual_ret: Optional[float], max_dd: Optional[float]) -> Optional[float]:
-    """Calmar = 年化收益 / |最大回撤|。回撤为 0 ⇒ None。"""
+    """Calmar = 年化收益 / |最大回撤|。回撤为 0 ⇒ None。
+
+    两个入参都是小数（如 0.10 与 -0.20）。
+    """
     if annual_ret is None or not max_dd:
         return None
     return round(annual_ret / abs(max_dd), 4)

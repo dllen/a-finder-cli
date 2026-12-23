@@ -38,7 +38,7 @@ def test_stock_excess_rate_without_benchmark_is_none():
 def test_portfolio_positive_rate():
     periods = [{"return": 0.01}, {"return": -0.02}, {"return": 0.03}]
     # 指标保留 4 位小数（与 research/oos.py 的 win_rate 一致）
-    assert portfolio_positive_rate(periods) == pytest.approx(2 / 3, abs=1e-4)
+    assert portfolio_positive_rate(periods) == 0.6667
 
 
 def test_portfolio_excess_rate():
@@ -100,3 +100,76 @@ def test_drawdown_recovery_none_when_no_drawdown():
     # 根本没有回撤（max_drawdown == 0）⇒ None，不能报一个「恢复用了 1 根」。
     assert drawdown_recovery([100.0, 100.0]) is None
     assert drawdown_recovery([100.0, 101.0, 102.0]) is None
+
+
+def test_annualized_return_compounds_geometrically():
+    # 252 期、每期 1% ⇒ 1.01**252 - 1（不是 0、不是单利）。
+    assert annualized_return([0.01] * 252) == pytest.approx(
+        1.01 ** 252 - 1, abs=1e-12)
+    # 单值序列也会年化：1 期 1% ⇒ 1.01**252 - 1。
+    assert annualized_return([0.01]) == pytest.approx(
+        1.01 ** 252 - 1, abs=1e-12)
+
+
+def test_annualized_return_total_loss_is_none():
+    assert annualized_return([-1.0, 0.05]) is None
+
+
+def test_sharpe_numeric_annualized_and_rf():
+    r = [0.01, 0.02, 0.015, 0.03]
+    # 手算：mean=0.01875, 样本 std=0.008539...，×√252 = 34.8569
+    assert sharpe(r) == pytest.approx(34.8569, abs=1e-4)
+    # rf 是年化利率 ⇒ 每期扣 rf/252
+    assert sharpe(r, rf=0.0252) == pytest.approx(34.6709, abs=1e-4)
+
+
+def test_sortino_numeric_downside_only():
+    # 只惩罚下行；与同输入的 sharpe（1.7898）必须不同。
+    assert sortino([-0.02, 0.01, 0.03, -0.01]) == pytest.approx(4.1451, abs=1e-4)
+
+
+def test_sharpe_and_sortino_require_two_observations():
+    assert sharpe([0.01]) is None
+    assert sortino([0.01]) is None
+
+
+def test_excess_rates_tie_is_not_a_win():
+    # 恰等于基准不算赢（严格 >），股票与组合两条口径都要锁。
+    assert stock_excess_rate([{"date": "2026-01-02", "outcome_pct": 0.05}],
+                             {"2026-01-02": 0.05}) == 0.0
+    assert portfolio_excess_rate(
+        [{"return": 0.01, "benchmark_return": 0.01}]) == 0.0
+
+
+def test_stock_excess_rate_skips_missing_benchmark_from_denominator():
+    samples = [
+        {"date": "2026-01-02", "outcome_pct": 0.10},  # 0.10 > 0.05 ⇒ 赢
+        {"date": "2026-01-03", "outcome_pct": 0.01},  # 0.01 < 0.02 ⇒ 输
+        {"date": "2026-01-04", "outcome_pct": 0.50},  # 无基准 ⇒ 跳过
+    ]
+    bench = {"2026-01-02": 0.05, "2026-01-03": 0.02}
+    # 分母是 2（不是 3）⇒ 0.5；若把缺基准算输则 1/3。
+    assert stock_excess_rate(samples, bench) == 0.5
+
+
+def test_portfolio_excess_rate_skips_missing_benchmark_from_denominator():
+    periods = [
+        {"return": 0.03, "benchmark_return": 0.01},  # 赢
+        {"return": 0.20},                            # 无 benchmark_return ⇒ 跳过
+        {"return": -0.01, "benchmark_return": 0.0},  # 输
+    ]
+    assert portfolio_excess_rate(periods) == 0.5
+
+
+def test_max_drawdown_empty_and_single_value():
+    assert max_drawdown([]) == {"max_drawdown": None,
+                                "peak_index": None,
+                                "trough_index": None}
+    assert max_drawdown([100.0]) == {"max_drawdown": 0.0,
+                                      "peak_index": 0,
+                                      "trough_index": 0}
+
+
+def test_calmar_zero_drawdown_is_none():
+    assert calmar(0.10, 0.0) is None
+    assert calmar(None, -0.20) is None
