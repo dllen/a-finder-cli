@@ -24,8 +24,14 @@ def _seed(tmp_path):
         exit_reason TEXT);
     CREATE TABLE index_prices (code TEXT, date TEXT, close REAL, source TEXT);
     CREATE TABLE market_regime_daily (date TEXT, regime TEXT, confidence REAL, source TEXT);
-    CREATE TABLE strategy_config (version TEXT, created_at TEXT, status TEXT,
-        active TEXT, ratios TEXT, metrics TEXT, reason TEXT);
+    CREATE TABLE strategy_config (
+        version INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL,
+        active_json TEXT NOT NULL,
+        ratios_json TEXT NOT NULL,
+        metrics_json TEXT,
+        status TEXT NOT NULL CHECK(status IN ('champion','rejected','rolled_back')),
+        reason TEXT DEFAULT '');
     """)
     conn.execute("INSERT INTO index_prices VALUES ('sh000300','2026-01-02',100.0,'tencent_index')")
     conn.execute("INSERT INTO index_prices VALUES ('sh000300','2026-01-03',101.0,'tencent_index')")
@@ -40,6 +46,9 @@ def _seed(tmp_path):
     conn.execute(
         "INSERT INTO pick_outcomes VALUES ('2026-01-02','live','000003','回调买入','保利',"
         "'买入信号',70.0,10.0,9.0,12.0,'2026-01-09',10.0,0.02,1,'2026-01-09','time')")
+    conn.execute(
+        "INSERT INTO strategy_config (created_at, active_json, ratios_json, status) "
+        "VALUES ('2026-01-01T00:00:00', '[\"布林超卖反弹\"]', '{}', 'champion')")
     conn.commit()
     conn.close()
     return db
@@ -54,6 +63,34 @@ def test_loader_returns_benchmark_series(tmp_path):
 def test_loader_returns_regime_map(tmp_path):
     ctx = load_all(str(_seed(tmp_path)))
     assert ctx.regime_by_date["2026-01-02"] == "bull"
+
+
+def test_loader_returns_active_strategies(tmp_path):
+    """champion 的 active_json 才是当前 ACTIVE 策略（列名不是 active）。"""
+    ctx = load_all(str(_seed(tmp_path)))
+    assert ctx.active_strategies == ["布林超卖反弹"]
+
+
+def test_loader_active_strategies_empty_when_active_json_is_empty(tmp_path):
+    db = _seed(tmp_path)
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        "INSERT INTO strategy_config (created_at, active_json, ratios_json, status) "
+        "VALUES ('2026-01-02T00:00:00', '[]', '{}', 'champion')")
+    conn.commit(); conn.close()
+    ctx = load_all(str(db))
+    assert ctx.active_strategies == []
+
+
+def test_loader_active_strategies_ignores_non_champion(tmp_path):
+    db = _seed(tmp_path)
+    conn = sqlite3.connect(str(db))
+    conn.execute(
+        "INSERT INTO strategy_config (created_at, active_json, ratios_json, status) "
+        "VALUES ('2026-01-02T00:00:00', '[\"新高突破\"]', '{}', 'rejected')")
+    conn.commit(); conn.close()
+    ctx = load_all(str(db))
+    assert ctx.active_strategies == ["布林超卖反弹"]
 
 
 def test_loader_returns_only_judged_samples(tmp_path):

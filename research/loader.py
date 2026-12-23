@@ -58,7 +58,11 @@ def _safe(conn, sql, params=()):
 
 
 def load_all(db_path: str) -> ResearchContext:
-    """装载研究上下文。**表缺失一律降级为空**，绝不抛异常。"""
+    """装载研究上下文。**表缺失一律降级为空**，绝不抛异常。
+
+    ⚠️ 空库会被顺带初始化：stocks 的 build_market_from_db → open_db 会建表并
+    跑迁移（既有行为）；返回值仍是空结构，不是纯只读函数。
+    """
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     ctx = ResearchContext()
@@ -96,17 +100,17 @@ def load_all(db_path: str) -> ResearchContext:
     ]
 
     # 4) 冠军配置（当前 ACTIVE 的策略）
-    row = _safe(conn, """
-        SELECT active FROM strategy_config WHERE status='champion'
-        ORDER BY created_at DESC LIMIT 1
-    """)
-    if row:
-        import json
-        try:
-            active = json.loads(row[0][0] or "[]")
+    # 真实列名是 active_json（不是 active）。复用既有 load_champion_config，
+    # 排序口径一致：ORDER BY version DESC（created_at 同秒会并列）。
+    try:
+        from db_repository import load_champion_config
+        champion = load_champion_config(conn)
+    except (sqlite3.OperationalError, ValueError, TypeError):
+        champion = None
+    if champion:
+        active = champion.get("active") or []
+        if isinstance(active, list):
             ctx.active_strategies = [str(a) for a in active]
-        except (ValueError, TypeError):
-            ctx.active_strategies = []
 
     # 5) 行情覆盖与口径检查
     for r in _safe(conn, "SELECT trade_date, COUNT(*) c FROM daily_prices GROUP BY trade_date"):
