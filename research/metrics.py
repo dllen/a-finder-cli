@@ -13,6 +13,9 @@ import math
 from typing import Dict, Optional, Sequence
 
 TRADING_DAYS = 252
+# 常数序列的样本方差因浮点误差可留下 ~1e-17 的残差；年化后会把
+# 「波动为 0」变成天文数字 ⇒ 判零要留容差。
+_VOL_EPS = 1e-15
 
 
 # ---------- 胜率 ----------
@@ -90,11 +93,14 @@ def max_drawdown(series: Sequence[float]) -> Dict:
 
 
 def drawdown_recovery(series: Sequence[float]) -> Optional[int]:
-    """从最深回撤谷底回到前高所需的 K 线数。未恢复 ⇒ None。"""
+    """从最深回撤谷底回到前高所需的 K 线数（`j - trough`，不含谷底那根）。
+
+    无回撤（max_drawdown == 0）或空序列 ⇒ None；未恢复 ⇒ None。
+    """
     dd = max_drawdown(series)
-    trough = dd["trough_index"]
-    if trough is None:
+    if dd["max_drawdown"] is None or dd["max_drawdown"] == 0:
         return None
+    trough = dd["trough_index"]
     peak = series[dd["peak_index"]]
     for j in range(trough + 1, len(series)):
         if series[j] >= peak:
@@ -130,19 +136,23 @@ def sharpe(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
     if len(returns) < 2:
         return None
     sd = _std(returns)
-    if not sd:
+    if not sd or sd <= _VOL_EPS:
         return None
     mean = sum(returns) / len(returns)
     return round((mean - rf / TRADING_DAYS) / sd * math.sqrt(TRADING_DAYS), 4)
 
 
 def sortino(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
-    """年化 Sortino（只惩罚下行波动）。下行波动为 0 ⇒ None。"""
+    """年化 Sortino（只惩罚下行波动）。下行波动为 0 ⇒ None。
+
+    口径：先取 `min(0, r - rf/252)` 得到含 0 的下行序列，再取它的**样本 std**
+    （n-1），不是教科书的目标半方差 RMS。
+    """
     if len(returns) < 2:
         return None
     downside = [min(0.0, r - rf / TRADING_DAYS) for r in returns]
     dd = _std(downside)
-    if not dd:
+    if not dd or dd <= _VOL_EPS:
         return None
     mean = sum(returns) / len(returns)
     return round((mean - rf / TRADING_DAYS) / dd * math.sqrt(TRADING_DAYS), 4)

@@ -87,3 +87,16 @@ def test_annualized_return_zero_is_zero_and_empty_is_none():
     # 真是 0 就是 0（不是 None）；算不出来（空序列）才是 None。
     assert annualized_return([0.0] * 252) == 0.0
     assert annualized_return([]) is None
+
+
+def test_sharpe_and_sortino_long_constant_series_is_none():
+    # 长常数序列的样本方差会带 ~1e-17 的浮点残差，不能被当成年化波动。
+    assert sharpe([0.01] * 252) is None
+    assert sharpe([0.01] * 10) is None
+    assert sortino([-0.01] * 252) is None
+
+
+def test_drawdown_recovery_none_when_no_drawdown():
+    # 根本没有回撤（max_drawdown == 0）⇒ None，不能报一个「恢复用了 1 根」。
+    assert drawdown_recovery([100.0, 100.0]) is None
+    assert drawdown_recovery([100.0, 101.0, 102.0]) is None
