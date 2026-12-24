@@ -324,6 +324,12 @@ def _export_cb_data(conn, data_dir: Path) -> None:
 BRIEFING_SOURCE_DIR = Path(__file__).parent / "data"
 
 
+def _is_briefing_date(s: str) -> bool:
+    """YYYY-MM-DD only —— 文件名 stem 是 10 个字符不代表它是日期。"""
+    return (len(s) == 10 and s[4] == "-" and s[7] == "-"
+            and s[:4].isdigit() and s[5:7].isdigit() and s[8:].isdigit())
+
+
 def _export_briefing_data(data_dir: Path) -> bool:
     """拷贝 briefing-input.json + 按日期归档的 input + briefing-*.json，生成 briefing-dates.json。"""
     src_dir = BRIEFING_SOURCE_DIR
@@ -338,7 +344,7 @@ def _export_briefing_data(data_dir: Path) -> bool:
     # 只存在这里；前端 fetchBriefingInput(date) 读的就是它。
     for f in sorted(src_dir.glob("briefing-input-*.json")):
         d = f.stem[len("briefing-input-"):]
-        if len(d) != 10:
+        if not _is_briefing_date(d):
             continue
         dst = data_dir / f.name
         if f.resolve() != dst.resolve():
@@ -349,7 +355,7 @@ def _export_briefing_data(data_dir: Path) -> bool:
     if site_data.is_dir():
         for f in sorted(site_data.glob("briefing-*.json"), reverse=True):
             d = f.stem[len("briefing-"):]
-            if len(d) == 10:
+            if _is_briefing_date(d):
                 dst = data_dir / f.name
                 if f.resolve() != dst.resolve():
                     shutil.copy(f, dst)

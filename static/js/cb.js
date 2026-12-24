@@ -250,7 +250,7 @@ export async function loadAll() {
     else setDateFilterState('cb-date', '', '');
     setStatus('', '');
   } catch (e) {
-    setStatus('加载失败：' + (e && e.message ? e.message : e), 'alert-danger');
+    setStatus('加载失败：' + esc(e && e.message ? e.message : e), 'alert-danger');
     setDateFilterState('cb-date', 'error', '加载失败');
   } finally {
     if (btn) btn.disabled = false;

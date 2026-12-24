@@ -228,6 +228,11 @@ class TestCbJs:
         assert "cb-positions" in src
         assert "cb-board" in src
 
+    def test_cb_js_escapes_error_message(self):
+        """错误文案也进 setStatus 的 innerHTML —— 必须 esc。"""
+        src = self._js()
+        assert "setStatus('加载失败：' + esc(" in src
+
 
 class TestCbExport:
 

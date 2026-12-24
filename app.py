@@ -18,10 +18,21 @@ from pick_history import run_picks
 #: 研究快照唯一路径：以本文件所在仓库为基准（不依赖 cwd；a-finder.sh web 不 cd）。
 RESEARCH_SNAPSHOT_PATH = Path(__file__).parent / "site" / "data" / "research.json"
 
+#: 每日简报的输入（data/）与 LLM 叙事（site/data/）目录。
+#: 模块级常量：测试用 monkeypatch 指向 tmp_path，不必动真实数据。
+BRIEFING_DATA_DIR = Path(__file__).parent / "data"
+BRIEFING_SITE_DIR = Path(__file__).parent / "site" / "data"
+
 
 def esc_attr(s: str) -> str:
     """HTML-attr-safe escape (escapes both & < > and " ' for attr context)."""
     return _esc_html(str(s)).replace('"', '"').replace("'", '&#39;')
+
+
+def _is_briefing_date(s: str) -> bool:
+    """YYYY-MM-DD only —— 文件名 stem 是 10 个字符不代表它是日期。"""
+    return (len(s) == 10 and s[4] == "-" and s[7] == "-"
+            and s[:4].isdigit() and s[5:7].isdigit() and s[8:].isdigit())
 
 
 
@@ -392,9 +403,6 @@ def create_app(db_path="hs300.db", top=10):
     # /etf 页与 /api/etf/* 七个端点已一并删除，行情数据不受影响。
     # ------------------------------------------------------------------
 
-    BRIEFING_DATA_DIR = Path(__file__).parent / "data"
-    BRIEFING_SITE_DIR = Path(__file__).parent / "site" / "data"
-
     @app.get("/briefing")
     def briefing_page():
         from datetime import date as _date
@@ -448,12 +456,12 @@ def create_app(db_path="hs300.db", top=10):
         dates: set[str] = set()
         for f in sorted(BRIEFING_SITE_DIR.glob("briefing-*.json"), reverse=True):
             d = f.stem[len("briefing-"):]
-            if len(d) == 10:
+            if _is_briefing_date(d):
                 dates.add(d)
         # 按日期归档的 input（没有 LLM 叙事版时，日期筛选也要能选到）
         for f in BRIEFING_DATA_DIR.glob("briefing-input-*.json"):
             d = f.stem[len("briefing-input-"):]
-            if len(d) == 10:
+            if _is_briefing_date(d):
                 dates.add(d)
         inp = BRIEFING_DATA_DIR / "briefing-input.json"
         if inp.exists():

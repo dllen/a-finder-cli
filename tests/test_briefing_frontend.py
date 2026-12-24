@@ -6,10 +6,14 @@
 """
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
+import textwrap
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -257,3 +261,195 @@ def test_briefing_js_reads_dated_input_archive():
     api = (Path(__file__).resolve().parent.parent / "static" / "js" / "api.js").read_text(encoding="utf-8")
     assert "fetchBriefingInput(date)" in js, "loadBriefing 没按日期取 input"
     assert "briefing-input-" in api, "api.js 没读按日期归档的 input"
+
+
+# ---------------------------------------------------------------------------
+# 真·行为回归：用 Node 假 DOM 跑 briefing.js，给每个字段喂 XSS 载荷。
+# 子串断言（"esc(" 出现在 renderer 里）抓不到「删掉 node.text 的 esc 仍全绿」。
+# ---------------------------------------------------------------------------
+
+_BRIEFING_DOM_HARNESS = textwrap.dedent(
+    r'''
+    import { readFileSync } from 'node:fs';
+    import { pathToFileURL } from 'node:url';
+
+    const [payloadPath, jsPath] = process.argv.slice(2);
+    const payload = JSON.parse(readFileSync(payloadPath, 'utf8'));
+    const ids = ['briefing-overview', 'briefing-regime', 'briefing-insight',
+                 'briefing-timeline', 'briefing-events', 'briefing-stock',
+                 'briefing-cb', 'briefingDate', 'briefingVersion', 'briefing-date',
+                 'status'];
+    const els = {};
+    function makeEl(id) {
+      const el = {
+        id, innerHTML: '', textContent: '', value: '', className: '',
+        listeners: {},
+        appendChild() {},
+        addEventListener(type, fn) { this.listeners[type] = fn; },
+      };
+      els[id] = el;
+      return el;
+    }
+    ids.forEach(makeEl);
+    globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
+    globalThis.document = {
+      readyState: 'complete',
+      getElementById(id) { return els[id] || null; },
+      addEventListener() {},
+      querySelectorAll() { return []; },
+      querySelector() { return null; },
+    };
+    globalThis.window = { APP_MODE: 'static', DATA_PREFIX: '' };
+
+    const responses = payload.responses || {};
+    const calls = [];
+    globalThis.fetch = async (raw) => {
+      let url = String(raw);
+      if (!url.startsWith('/')) url = '/' + url;
+      calls.push(url);
+      if (Object.prototype.hasOwnProperty.call(responses, url)) {
+        return { ok: true, status: 200, json: async () => responses[url] };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    await import(pathToFileURL(jsPath).href);
+    for (let i = 0; i < 300; i++) {
+      if (els['briefing-stock'].innerHTML || els['briefing-timeline'].innerHTML) break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    await new Promise((r) => setTimeout(r, 50));
+    process.stdout.write(JSON.stringify({
+      html: Object.fromEntries(ids.map((id) => [id, els[id].innerHTML])),
+      calls,
+    }));
+    '''
+)
+
+
+def _run_briefing_dom(tmp_path, *, llm, input_payload, date="2026-11-24"):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("环境没有 node，跳过 briefing.js 假 DOM 渲染测试")
+    responses = {
+        "/data/briefing-dates.json": {"dates": [date] if llm is not None else []},
+        "/data/briefing-input.json": input_payload,
+        f"/data/briefing-input-{date}.json": input_payload,
+    }
+    if llm is not None:
+        responses[f"/data/briefing-{date}.json"] = llm
+    payload_path = tmp_path / "briefing_dom_payload.json"
+    payload_path.write_text(json.dumps({"responses": responses}, ensure_ascii=False),
+                            encoding="utf-8")
+    harness = tmp_path / "briefing_dom_harness.mjs"
+    harness.write_text(_BRIEFING_DOM_HARNESS, encoding="utf-8")
+    result = subprocess.run(
+        [node, str(harness), str(payload_path),
+         str(ROOT / "static" / "js" / "briefing.js")],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, f"node 假 DOM 渲染失败：\n{result.stderr}"
+    return json.loads(result.stdout)
+
+
+def _xss_fields(date="2026-11-24"):
+    """每个会被 innerHTML 消费的字段都塞一个带 marker 的 <img onerror> 载荷。"""
+    def p(marker):
+        return f'<img src=x data-xss="{marker}">'
+
+    llm = {
+        "date": date,
+        "market_summary": p("market_summary"),
+        "picks_commentary": p("picks_commentary"),
+        "intraday_date": p("intraday_date"),
+        "intraday_nodes": [{"time": p("node.time"), "text": p("node.text")}],
+        "events": [{"date": "2026-" + p("event.date"), "type": p("event.type"),
+                    "detail": p("event.detail")}],
+        "picks_highlight": [{"name": p("highlight.name"), "code": p("highlight.code"),
+                             "strategy": p("highlight.strategy"),
+                             "reason": p("highlight.reason"), "day_pct": 1.0}],
+    }
+    inp = {
+        "date": date,
+        "intraday_date": "",
+        "intraday": None,
+        "sectors": {"top_inflow": [], "top_outflow": []},
+        "recent_events": [],
+        "market_overview": {
+            "trade_date": date, "advancing": 2, "declining": 1, "unchanged": 0,
+            "distribution": [{"label": p("overview.label"), "count": 1}],
+            "volume_ratio_20d": 1.0,
+        },
+        "market_regime": {
+            "regime": p("regime.regime"),
+            "confidence": 0.5,
+            "layers": {p("regime.regime"): [
+                {"strategy": p("regime.strategy"), "n": 5, "expectancy_pct": 1.0,
+                 "implied_stop_pct": 1.0, "usable": True}]},
+        },
+        "picks_insight": {
+            "total": 1, "priced": 1, "unpriced": 0, "positive_pct": 100.0,
+            "beat_market_pct": 100.0, "avg_day_pct_vs_market": 0.1,
+            "strategy_mix": [{
+                "strategy": p("mix.strategy"), "count": 1, "avg_score": 80.0,
+                "hist_n": 40, "hist_win_rate": 50.0, "expectancy_pct": 1.0,
+                "stable": True, "enough_samples": True, "implied_stop_pct": 1.0,
+            }],
+        },
+        "track_record": {},
+        "stock_advice": {"buy": [{
+            "code": p("stock.code"), "name": p("stock.name"),
+            "strategy": p("stock.strategy"), "buy": 1.0, "stop": 1.0,
+            "target": 2.0, "rr": 1.0, "upside_pct": 10.0}]},
+        "cb_advice": {
+            "buy": [{
+                "code": p("cb.code"), "name": p("cb.name"), "price": 1.0,
+                "stop": 1.0, "target": 2.0, "score": 1.0,
+                "reason": p("cb.reason"), "risk_note": p("cb.risk_note")}],
+            "alerts": [{
+                "code": p("alert.code"), "name": p("alert.name"),
+                "type": p("alert.type"), "reason": p("alert.reason")}],
+        },
+    }
+    markers = [
+        "market_summary", "picks_commentary", "intraday_date", "node.time",
+        "node.text", "event.date", "event.type", "event.detail",
+        "highlight.name", "highlight.code", "highlight.strategy",
+        "highlight.reason", "overview.label", "regime.regime", "regime.strategy",
+        "mix.strategy", "stock.code", "stock.name", "stock.strategy",
+        "cb.code", "cb.name", "cb.reason", "cb.risk_note",
+        "alert.code", "alert.name", "alert.type", "alert.reason",
+    ]
+    return llm, inp, markers
+
+
+def test_briefing_dom_escapes_every_llm_field(tmp_path):
+    """真渲染：任何字段里出现 <img onerror> 都不能变成可执行 HTML。"""
+    date = "2026-11-24"
+    llm, inp, markers = _xss_fields(date)
+    out = _run_briefing_dom(tmp_path, llm=llm, input_payload=inp, date=date)
+    combined = "\n".join(out["html"].values())
+    assert "<img" not in combined, "有字段未转义直接进 innerHTML"
+    for marker in markers:
+        assert f"data-xss=&quot;{marker}&quot;" in combined, \
+            f"{marker} 的 XSS 载荷没有渲染出来（或没转义）"
+    # LLM 叙事版 + dated input 的硬数据都必须合上
+    assert "市场概况" in out["html"]["briefing-overview"]
+    assert "股票买入建议" in out["html"]["briefing-stock"]
+
+
+def test_briefing_dom_escapes_every_field_in_data_only_fallback(tmp_path):
+    """无 LLM 叙事版时的数据兜底路径也要全量转义。"""
+    date = "2026-11-24"
+    _llm, inp, markers = _xss_fields(date)
+    out = _run_briefing_dom(tmp_path, llm=None, input_payload=inp, date=date)
+    combined = "\n".join(out["html"].values())
+    assert "<img" not in combined, "兜底路径有字段未转义"
+    for marker in markers:
+        if marker in ("market_summary", "picks_commentary", "intraday_date",
+                      "node.time", "node.text", "event.date", "event.type",
+                      "event.detail", "highlight.name", "highlight.code",
+                      "highlight.strategy", "highlight.reason"):
+            continue  # 这些只在 LLM 叙事版里有
+        assert f"data-xss=&quot;{marker}&quot;" in combined, marker
+    assert "市场概况" in out["html"]["briefing-overview"]

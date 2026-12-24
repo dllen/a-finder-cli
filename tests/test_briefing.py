@@ -149,6 +149,77 @@ class TestBriefingRoutes:
         assert 'data-nav="briefing"' in body
 
 
+class TestBriefingRoutesArchive:
+    """按日期归档后的 Flask 路由（dated input / legacy 回退 / dates 列表）。"""
+
+    @pytest.fixture()
+    def env(self, tmp_path, monkeypatch):
+        import app as app_module
+        data = tmp_path / "data"
+        site = tmp_path / "site"
+        data.mkdir()
+        site.mkdir()
+        monkeypatch.setattr(app_module, "BRIEFING_DATA_DIR", data)
+        monkeypatch.setattr(app_module, "BRIEFING_SITE_DIR", site)
+        app = app_module.create_app(str(ROOT / "hs300.db"), 10)
+        app.config.update(TESTING=True)
+        return app.test_client(), data, site
+
+    def test_input_reads_dated_archive(self, env):
+        client, data, site = env
+        (data / "briefing-input.json").write_text(
+            '{"date":"2026-12-24","marker":"fixed"}', encoding="utf-8")
+        (data / "briefing-input-2026-11-24.json").write_text(
+            '{"date":"2026-11-24","marker":"dated"}', encoding="utf-8")
+        r = client.get("/api/briefing/input?date=2026-11-24")
+        assert r.status_code == 200
+        assert r.get_json()["marker"] == "dated"
+
+    def test_input_legacy_fixed_hit(self, env):
+        """旧部署只有固定名 input：date 一致时仍可命中。"""
+        client, data, site = env
+        (data / "briefing-input.json").write_text(
+            '{"date":"2026-11-24","marker":"legacy"}', encoding="utf-8")
+        r = client.get("/api/briefing/input?date=2026-11-24")
+        assert r.status_code == 200
+        assert r.get_json()["marker"] == "legacy"
+
+    def test_input_legacy_fixed_miss(self, env):
+        client, data, site = env
+        (data / "briefing-input.json").write_text(
+            '{"date":"2026-12-24"}', encoding="utf-8")
+        assert client.get("/api/briefing/input?date=2026-11-24").status_code == 404
+
+    def test_briefing_for_date_falls_back_to_dated_input(self, env):
+        client, data, site = env
+        (data / "briefing-input-2026-11-24.json").write_text(
+            '{"date":"2026-11-24"}', encoding="utf-8")
+        r = client.get("/api/briefing/2026-11-24")
+        assert r.status_code == 200
+        assert r.get_json()["_fallback"] is True
+
+    def test_for_date_legacy_fixed_miss(self, env):
+        client, data, site = env
+        (data / "briefing-input.json").write_text(
+            '{"date":"2026-12-24"}', encoding="utf-8")
+        assert client.get("/api/briefing/2026-11-24").status_code == 404
+
+    def test_dates_dedupes_and_sorts_archive_dates(self, env):
+        client, data, site = env
+        (data / "briefing-input.json").write_text(
+            '{"date":"2026-12-24"}', encoding="utf-8")
+        for d in ("2026-11-24", "2026-12-01"):
+            (data / f"briefing-input-{d}.json").write_text(
+                json.dumps({"date": d}), encoding="utf-8")
+        # LLM 叙事文件与归档日期重复；另有 10 字符但不是日期的文件名
+        for d in ("2026-11-24", "2026-12-01", "2026-12-07"):
+            (site / f"briefing-{d}.json").write_text(
+                json.dumps({"date": d}), encoding="utf-8")
+        (site / "briefing-aaaaaaaaaa.json").write_text("{}", encoding="utf-8")
+        dates = client.get("/api/briefing/dates").get_json()["dates"]
+        assert dates == ["2026-12-24", "2026-12-07", "2026-12-01", "2026-11-24"]
+
+
 class TestBriefingExport:
     def test_export_copies_briefing_input(self, tmp_path, monkeypatch):
         import export_json as ex
@@ -186,12 +257,40 @@ class TestBriefingInputArchive:
             lambda **kw: {"date": "2026-11-24", "is_trading_day": True},
         )
         out = tmp_path / "out"
-        monkeypatch.setattr(sys, "argv", ["generate_briefing_input.py", "--out", str(out)])
-        assert mod.main() == 0
+        assert mod.main(["--out", str(out)]) == 0
         assert json.loads((out / "briefing-input.json").read_text(encoding="utf-8"))["date"] == "2026-11-24"
         dated = out / "briefing-input-2026-11-24.json"
         assert dated.exists(), "必须按日期归档"
         assert json.loads(dated.read_text(encoding="utf-8"))["date"] == "2026-11-24"
+
+    def test_main_date_flag_only_writes_archive(self, tmp_path, monkeypatch):
+        """回填 --date 不能覆盖固定名（「当天」的 input 会被插件用到）。"""
+        mod = _load_script()
+        seen = {}
+
+        def fake_build(**kw):
+            seen.update(kw)
+            return {"date": kw.get("date") or "2026-12-24", "is_trading_day": True}
+
+        monkeypatch.setattr(mod, "build_briefing_input", fake_build)
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "briefing-input.json").write_text('{"date":"2026-12-24"}', encoding="utf-8")
+        assert mod.main(["--out", str(out), "--date", "2026-11-24"]) == 0
+        assert seen["date"] == "2026-11-24", "必须把 --date 传给 builder"
+        assert (out / "briefing-input-2026-11-24.json").exists()
+        assert json.loads(
+            (out / "briefing-input.json").read_text(encoding="utf-8"))["date"] == "2026-12-24"
+
+    def test_main_date_flag_rejects_non_trading_day(self, tmp_path, monkeypatch):
+        mod = _load_script()
+        monkeypatch.setattr(
+            mod, "build_briefing_input",
+            lambda **kw: {"date": "2026-01-01", "is_trading_day": False},
+        )
+        out = tmp_path / "out"
+        assert mod.main(["--out", str(out), "--date", "2026-01-01"]) == 2
+        assert not (out / "briefing-input-2026-01-01.json").exists()
 
     def test_export_copies_dated_archives(self, tmp_path, monkeypatch):
         import export_json as ex
@@ -652,6 +751,36 @@ class TestStrategyEvidence:
         assert "expectancy_pct" in item, "字段都没有，谈不上有限值"
         json.dumps(item, allow_nan=False)  # 不抛异常即通过
 
+    def test_strategy_mix_as_of_excludes_future_outcomes(self, tmp_path):
+        """回填历史日期时，历史证据必须截断到该日 —— 不能把 12-24 的证据显示成 11-24。"""
+        import sqlite3
+        mod = _load_script()
+        conn = sqlite3.connect(tmp_path / "as_of.db")
+        conn.execute(
+            "CREATE TABLE pick_outcomes (date TEXT, source TEXT, code TEXT, "
+            "strategy TEXT, name TEXT, kind TEXT, score REAL, buy REAL, stop REAL, "
+            "target REAL, exit_date TEXT, exit_price REAL, outcome_pct REAL, "
+            "win INT, labeled_at TEXT, exit_reason TEXT)")
+
+        def add(day, n, pct, win):
+            for _ in range(n):
+                conn.execute(
+                    "INSERT INTO pick_outcomes (date,source,code,strategy,name,kind,"
+                    "score,buy,stop,target,exit_date,exit_price,outcome_pct,win,"
+                    "labeled_at,exit_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (day, "live", "A", "回调买入", "X", "买入信号", 50.0, 10.0, 9.0,
+                     12.0, day, 10.5, pct, win, day, "time"))
+
+        add("2026-11-20", 30, 0.05, 1)
+        add("2026-12-20", 50, -0.03, 0)
+        conn.commit()
+        rows = self._rows(("A", "回调买入"))
+        before = mod._strategy_mix(conn, rows, as_of="2026-11-24")[0]
+        after = mod._strategy_mix(conn, rows, as_of="2026-12-24")[0]
+        assert before["hist_n"] == 30
+        assert after["hist_n"] == 80
+        conn.close()
+
 
 class TestMarketRegimeBlock:
     """市场状态块（第二期：策略 x 市场状态分层统计）。"""
@@ -725,3 +854,58 @@ class TestMarketRegimeBlock:
         out = build_briefing_input(db_path=str(tmp_path / "none.db"))
         assert "market_regime" in out
         assert out["market_regime"] == {}
+
+    def test_layers_as_of_excludes_future_regimes_and_outcomes(self, tmp_path):
+        """分层证据也要按请求日截断（历史日期不能出现未来的 regime 层）。"""
+        import sqlite3
+        mod = _load_script()
+        conn = sqlite3.connect(tmp_path / "layers.db")
+        conn.execute(
+            "CREATE TABLE market_regime_daily (date TEXT PRIMARY KEY, "
+            "regime TEXT NOT NULL, confidence REAL NOT NULL DEFAULT 0, "
+            "source TEXT NOT NULL DEFAULT 'tencent_index', updated_at TEXT)")
+        conn.execute(
+            "CREATE TABLE pick_outcomes (date TEXT, source TEXT, code TEXT, "
+            "strategy TEXT, name TEXT, kind TEXT, score REAL, buy REAL, stop REAL, "
+            "target REAL, exit_date TEXT, exit_price REAL, outcome_pct REAL, "
+            "win INT, labeled_at TEXT, exit_reason TEXT)")
+        for day, regime in (("2026-11-20", "bull"), ("2026-12-20", "bear")):
+            conn.execute(
+                "INSERT INTO market_regime_daily VALUES (?,?,?,?,?)",
+                (day, regime, 0.5, "tencent_index", day))
+            for _ in range(30):
+                conn.execute(
+                    "INSERT INTO pick_outcomes (date,source,code,strategy,name,kind,"
+                    "score,buy,stop,target,exit_date,exit_price,outcome_pct,win,"
+                    "labeled_at,exit_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (day, "live", "A", "回调买入", "X", "买入信号", 50.0, 10.0,
+                     9.0, 12.0, day, 10.5, 0.05, 1, day, "time"))
+        conn.commit()
+        layers = mod._stratified_layers_safe(conn, as_of="2026-11-24")
+        assert set(layers) == {"bull"}, "未来（12-20 bear）的层不能出现在 11-24"
+        all_layers = mod._stratified_layers_safe(conn)
+        assert {"bull", "bear"} <= set(all_layers)
+        conn.close()
+
+    def test_historical_cb_alerts_are_skipped(self, tmp_path):
+        """cb-alerts.json 是实时快照 —— 回填历史日期不能把它当那天预警。"""
+        import sqlite3
+        mod = _load_script()
+        site = tmp_path / "site"
+        site.mkdir()
+        (site / "cb-alerts.json").write_text(
+            '{"alerts":[{"code":"113059"}]}', encoding="utf-8")
+        db = tmp_path / "a.db"
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute("CREATE TABLE daily_prices (trade_date TEXT)")
+            conn.execute("INSERT INTO daily_prices VALUES ('2026-11-24')")
+            conn.execute("INSERT INTO daily_prices VALUES ('2026-12-24')")
+            conn.commit()
+        finally:
+            conn.close()
+        cur = mod.build_briefing_input(site_data=site, db_path=str(db))
+        old = mod.build_briefing_input(site_data=site, db_path=str(db), date="2026-11-24")
+        assert cur["date"] == "2026-12-24"
+        assert cur["cb_advice"]["alerts"] == [{"code": "113059"}]
+        assert old["cb_advice"]["alerts"] == [], "历史日期不能带当前实时 alerts"

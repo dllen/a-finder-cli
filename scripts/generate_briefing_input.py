@@ -26,6 +26,7 @@ import json
 import sqlite3
 import statistics
 import sys
+from datetime import date as _date
 from pathlib import Path
 
 # ⚠️ 脚本方式运行（python3 scripts/xxx.py）时 sys.path[0] 是 scripts/，
@@ -210,23 +211,29 @@ def extract_picks_insight(conn: sqlite3.Connection, date: str,
         "avg_day_pct": avg_day,
         "avg_day_pct_vs_market": vs_market,
         "top_picks": top_picks,
-        "strategy_mix": _strategy_mix(conn, rows),
+        "strategy_mix": _strategy_mix(conn, rows, date),
     }
 
 
-def _kelly_params_safe(conn: sqlite3.Connection) -> dict:
+def _kelly_params_safe(conn: sqlite3.Connection, as_of: str | None = None) -> dict:
     """凯利参数（策略名 → KellyParams）；任何异常都降级为空 dict。
 
     简报是**降级型产物**：凯利算不出来时宁可少一块信息，也不能让整份简报生成失败。
+
+    ⚠️ `as_of` 必须传请求日期 —— 只是「历史回填」时也不例外。
+    不按日期截断的话，11-24 的页面会显示 12-24 才有的全量证据（实测 hist_n 相同）。
     """
     try:
         rows = fetch_pick_outcomes(conn, judged_only=True)
+        if as_of:
+            rows = [r for r in rows if str(r.get("date") or "") <= as_of]
         return kelly.kelly_params(rows, kelly.KellyConfig())
     except Exception:
         return {}
 
 
-def _strategy_mix(conn: sqlite3.Connection, rows: list) -> list:
+def _strategy_mix(conn: sqlite3.Connection, rows: list,
+                  as_of: str | None = None) -> list:
     """今日各策略的入选只数 + 该策略的历史证据（凯利口径）。
 
     ⚠️ 历史统计**以 kelly.kelly_params() 为唯一来源** —— 不要在这里另写 SQL 算胜率。
@@ -252,7 +259,7 @@ def _strategy_mix(conn: sqlite3.Connection, rows: list) -> list:
             item["score_sum"] += r[3]
             item["score_n"] += 1
 
-    kelly_by_strategy = _kelly_params_safe(conn)
+    kelly_by_strategy = _kelly_params_safe(conn, as_of)
 
     out = []
     for st, item in counts.items():
@@ -299,7 +306,7 @@ def extract_market_regime(conn: sqlite3.Connection, date: str) -> dict:
     regime, confidence, source = row[0], row[1], row[2]
 
     # 各策略在不同状态下的表现（用分层统计口径）
-    layers = _stratified_layers_safe(conn)
+    layers = _stratified_layers_safe(conn, as_of=date)
 
     return {
         "date": date,
@@ -311,7 +318,8 @@ def extract_market_regime(conn: sqlite3.Connection, date: str) -> dict:
     }
 
 
-def _stratified_layers_safe(conn: sqlite3.Connection) -> dict:
+def _stratified_layers_safe(conn: sqlite3.Connection,
+                            as_of: str | None = None) -> dict:
     """策略 x 市场状态 的分层表现（按状态分组）。
 
     ⚠️ 任何异常都降级为空 dict —— 简报是降级型产物，
@@ -325,7 +333,11 @@ def _stratified_layers_safe(conn: sqlite3.Connection) -> dict:
         from db_repository import fetch_market_regime, fetch_pick_outcomes
 
         rows = fetch_pick_outcomes(conn, judged_only=True)
-        regime_by_date = fetch_market_regime(conn)
+        if as_of:
+            rows = [r for r in rows if str(r.get("date") or "") <= as_of]
+            regime_by_date = fetch_market_regime(conn, end=as_of)
+        else:
+            regime_by_date = fetch_market_regime(conn)
         if not rows or not regime_by_date:
             return {}
         cfg = KellyConfig()
@@ -533,15 +545,18 @@ def build_briefing_input(site_data: Path | None = None,
     ETF 下线前是「DB 日期优先、ETF 快照日期兜底」，现在只剩 DB 一个来源。
     """
     db_date = date or ""
-    if db_path and not db_date:
+    latest_date = ""
+    if db_path:
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
             row = conn.execute("SELECT MAX(trade_date) FROM daily_prices").fetchone()
             conn.close()
             if row and row[0]:
-                db_date = row[0]
+                latest_date = row[0]
         except Exception:
             pass
+    if not db_date:
+        db_date = latest_date
 
     date = db_date
     is_trading_day = bool(date)
@@ -557,6 +572,11 @@ def build_briefing_input(site_data: Path | None = None,
     if db_path:
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            if date:
+                has_row = conn.execute(
+                    "SELECT 1 FROM daily_prices WHERE trade_date=? LIMIT 1",
+                    (date,)).fetchone()
+                is_trading_day = has_row is not None
             stock_advice = extract_stock_advice(conn, date)
             cb_advice = extract_cb_advice(conn, date)
             market_overview = extract_market_overview(conn, date)
@@ -569,7 +589,9 @@ def build_briefing_input(site_data: Path | None = None,
             conn.close()
         except Exception:
             pass
-    if site_data is not None:
+    # `cb-alerts.json` 是当前实时快照，不是历史表 ⇒ 回填历史日期时不能当成那天的预警
+    is_historical = bool(date) and bool(latest_date) and date != latest_date
+    if site_data is not None and not is_historical:
         cb_advice["alerts"] = _read_cb_alerts(site_data)
 
     return {
@@ -592,13 +614,20 @@ def build_briefing_input(site_data: Path | None = None,
     }
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="生成每日简报输入数据")
     ap.add_argument("--db", default="hs300.db")
     ap.add_argument("--out", default="data")
     ap.add_argument("--date", default="",
                     help="指定日期（回填历史归档用）；默认取库里最新交易日")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
+
+    if args.date:
+        try:
+            _date.fromisoformat(args.date)
+        except ValueError:
+            print(f"[briefing] --date 必须是 YYYY-MM-DD：{args.date}", file=sys.stderr)
+            return 2
 
     root = Path(__file__).resolve().parent.parent
     site_data = root / "site" / "data"
@@ -607,9 +636,19 @@ def main() -> int:
     result = build_briefing_input(site_data=site_data, db_path=str(root / args.db),
                                   date=args.date or None)
 
+    if args.date and result.get("is_trading_day") is False:
+        print(f"[briefing] {args.date} 无行情数据，不写归档", file=sys.stderr)
+        return 2
+
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "briefing-input.json"
     payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    if args.date:
+        # 回填只写归档 —— 绝不能覆盖「当天」的固定名 briefing-input.json
+        archive_path = out_dir / f"briefing-input-{result['date']}.json"
+        archive_path.write_text(payload, encoding="utf-8")
+        print(f"[briefing] {archive_path} ({result['date']}, trading={result['is_trading_day']})")
+        return 0
     out_path.write_text(payload, encoding="utf-8")
     # 按日期归档：历史日期的 LLM 叙事版只有解读，硬数据（建议/市场概况/策略证据）
     # 必须从这一天的 input 合并回来。固定名仍写一份给「当天」与旧调用方用。
