@@ -262,7 +262,8 @@ def test_empty_cohorts_are_flat_zero_and_count_as_periods(tmp_path, monkeypatch)
     periods = gr._periods(samples, {d: 100.0 for d in cal}, cal)
     assert [p["n"] for p in periods] == [1, 0, 0]
     assert periods[1]["return"] == 0.0
-    assert periods[1]["benchmark_return"] is None
+    # 空 cohort 的基准 = 同一窗口（cohort 首日 → 第 i+HOLDING_DAYS 个日历日）
+    assert periods[1]["benchmark_return"] == 0.0
 
     ctx = _mk_ctx(samples, cal)
     payload = _holdout_payload(tmp_path, monkeypatch, ctx)
@@ -271,6 +272,8 @@ def test_empty_cohorts_are_flat_zero_and_count_as_periods(tmp_path, monkeypatch)
     # 3 期（含 2 期空仓 0 收益）→ 1.01 ** (25.2/3) - 1，而不是 1.01**25.2 - 1
     assert s["risk"]["annual_return"] == pytest.approx(1.01 ** (25.2 / 3) - 1)
     assert s["win_rates"]["portfolio_positive_period"] == pytest.approx(1 / 3, abs=1e-4)
+    assert s["risk"]["annual_excess"] is not None      # 空仓期基准补齐 ⇒ 期数对齐
+    assert s["win_rates"]["portfolio_excess"] == pytest.approx(1 / 3, abs=1e-4)
     assert any("空仓 0 收益" in c for c in s["caveats"])
 
 
@@ -299,6 +302,7 @@ def test_gate3_helpers_compute_worst_year_and_drop_top1():
     samples = [_mk_sample("2025-12-01", 0.10, exit_date="2025-12-02"),
                _mk_sample("2026-09-08", 0.05, exit_date="2026-09-09")]
     # 2025 超额 = .10 - .10 = 0；2026 超额 = .05 - .10 = -.05 ⇒ 取最小
+    assert set(gr._excess_by_year(samples, close)) == {"2025", "2026"}
     assert gr._worst_year_excess(samples, close) == pytest.approx(-0.05)
 
     close2 = {"2026-09-08": 100.0, "2026-09-09": 100.0, "2026-09-10": 100.0}
@@ -310,7 +314,7 @@ def test_gate3_helpers_compute_worst_year_and_drop_top1():
 def test_gate3_is_computed_not_unavailable(tmp_path, monkeypatch):
     """有 holdout 样本 ⇒ gate 3 有数：worst_year_excess / excess_without_top1."""
     cal = _cal30()
-    samples = [_mk_sample(d, 0.01) for d in cal]
+    samples = [_mk_sample(cal[i % 30], 0.01) for i in range(120)]   # ≥ MIN_GATE_SAMPLES
     ctx = _mk_ctx(samples, cal)
     payload = _holdout_payload(tmp_path, monkeypatch, ctx)
     s = _by_name(payload, "回调买入")
@@ -329,6 +333,8 @@ def test_small_holdout_sample_cannot_pass_gate2_or_be_rejected(tmp_path, monkeyp
     s = _by_name(payload, "回调买入")
     g2 = next(g for g in s["gates"] if g["id"] == "oos_economic")
     assert g2["result"] == "UNAVAILABLE"
+    g3 = next(g for g in s["gates"] if g["id"] == "no_single_dependency")
+    assert g3["result"] == "UNAVAILABLE"
     assert s["state"] != "REJECTED"
 
 
@@ -375,3 +381,78 @@ def test_enough_holdout_samples_can_pass_gate2(tmp_path, monkeypatch):
     s = _by_name(payload, "回调买入")
     g2 = next(g for g in s["gates"] if g["id"] == "oos_economic")
     assert g2["result"] == "PASS"
+
+
+def test_empty_cohort_benchmark_uses_same_holding_window():
+    """空 cohort 的 benchmark_return = cohort 首日 → 第 i+HOLDING_DAYS 个日历日的指数涨跌。"""
+    import generate_research as gr
+    cal = _cal30()
+    close = {d: 100.0 for d in cal}
+    close[cal[10]] = 110.0
+    close[cal[29]] = 120.0
+    samples = [_mk_sample(cal[10], 0.01)]      # 只有第 2 个 cohort 有样本
+    periods = gr._periods(samples, close, cal)
+    assert periods[0]["n"] == 0
+    assert periods[0]["benchmark_return"] == pytest.approx(0.10)   # cal[0] → cal[10]
+    assert periods[2]["n"] == 0
+    assert periods[2]["benchmark_return"] == pytest.approx(0.20)   # cal[20] → cal[29]
+    assert periods[2]["benchmark_return"] is not None
+
+
+def test_drawdown_recovery_days_are_trading_days(tmp_path, monkeypatch):
+    """cohort 步数 × HOLDING_DAYS —— 1 步（10 个交易日）要显示成 10 天。"""
+    cal = _cal30()
+    dates = [cal[0], cal[10], cal[20]]
+    samples = [_mk_sample(d, o) for d, o in zip(dates, [0.10, -0.05, 0.10])]
+    ctx = _mk_ctx(samples, cal)
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    s = _by_name(payload, "回调买入")
+    assert s["risk"]["recovery_status"] == "已恢复"
+    assert s["risk"]["drawdown_recovery_days"] == 10   # 1 个 cohort × HOLDING_DAYS
+    assert "交易日" in s["risk"]["drawdown_recovery_days_note"]
+
+
+def test_worst_year_excess_uses_all_judged_samples_not_only_holdout(tmp_path, monkeypatch):
+    """gate3 的「年份依赖」要跨 dev+holdout 全样本 —— 只算 holdout 只有 2026 一年。"""
+    import generate_research as gr
+    cal = _cal30()
+    holdout_samples = [_mk_sample(cal[i % 30], 0.01) for i in range(120)]
+    dev_dates = ["2025-09-01", "2025-09-02"]     # 2025 年、DEV 期
+    dev_samples = [_mk_sample(d, -0.05) for d in dev_dates]
+    samples = dev_samples + holdout_samples
+    ctx = _mk_ctx(samples, cal)
+    ctx.benchmark = [(d, 100.0) for d in cal] + [(d, 100.0) for d in dev_dates]
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    s = _by_name(payload, "回调买入")
+    g3 = next(g for g in s["gates"] if g["id"] == "no_single_dependency")
+    assert g3["evidence"]["worst_year_excess"] == pytest.approx(-0.05)   # 2025 dev 年最差
+    assert g3["result"] == "FAIL"
+    assert set(gr._excess_by_year(
+        samples, {d: 100.0 for d in [*cal, *dev_dates]})) == {"2025", "2026"}
+
+
+def test_no_holdout_samples_means_zero_periods_not_five_zeros(tmp_path, monkeypatch):
+    cal = _cal30()
+    samples = [_mk_sample("2026-01-05", 0.01)]      # 只有 dev 样本，没有 holdout
+    ctx = _mk_ctx(samples, cal)
+    ctx.benchmark = [(d, 100.0) for d in cal] + [("2026-01-05", 100.0)]
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    s = _by_name(payload, "回调买入")
+    assert s["win_rates"]["n_periods"] == 0
+    assert s["risk"]["annual_return"] is None
+    assert s["risk"]["annual_vol"] is None
+    assert s["win_rates"]["portfolio_positive_period"] is None
+    assert not any("空仓 0 收益" in c for c in s["caveats"])
+
+
+def test_data_quality_gate_fails_on_empty_holdout_window(tmp_path, monkeypatch):
+    """空窗口的 all([])==True 会让 gate1 假 PASS ⇒ 必须 False。"""
+    import generate_research
+    from research.loader import ResearchContext
+    db = _seed(tmp_path)
+    monkeypatch.setattr(generate_research, "load_all",
+                        lambda db_path: ResearchContext())
+    payload = generate_research.build_payload(str(db))
+    s = payload["strategies"][0]
+    g1 = next(g for g in s["gates"] if g["id"] == "data_quality")
+    assert g1["result"] == "FAIL"

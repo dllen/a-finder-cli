@@ -75,10 +75,16 @@ def _periods(samples, close_by_date, holdout_calendar):
     所有策略共享），不是「该策略有 holdout 样本的日期」—— 后者会让 cohort
     横跨 > HOLDING_DAYS 个交易日，年化/Sharpe/Sortino 的 25.2 期/年就失真了。
 
-    ⚠️ **没有样本的 cohort 也要产出**（`return=0.0, n=0, benchmark_return=None`
-    = 空仓 0 收益），不能跳过 —— 跳过等于把它从时间里删掉，2 个非空期会被
+    ⚠️ **没有样本的 cohort 也要产出**（`return=0.0, n=0` = 空仓 0 收益），
+    不能跳过 —— 跳过等于把它从时间里删掉，2 个非空期会被
     当成「半年」再按 25.2 期/年放大。年化/Sharpe/Sortino 的期数 = 全部
     日历 cohort 数（而不是非空期数）。
+
+    空 cohort 的 `benchmark_return` 取**同一持有窗口**的指数涨跌：
+    cohort 首日 → 第 i + HOLDING_DAYS 个日历日（= 下一个 cohort 的首日；
+    没有就取该 cohort 最后一天）。这样 h_bret 与 h_ret 期数对齐 ⇒
+    annual_excess / portfolio_excess_rate 的分母 = 全部日历 cohort 数
+    （不会因为空仓期 benchmark=None 被跳过而变成两种分母）。
     """
     by_date = {}
     for s in samples:
@@ -90,8 +96,10 @@ def _periods(samples, close_by_date, holdout_calendar):
         rows = [s for d in cohort for s in by_date.get(d, [])
                 if s.outcome_pct is not None]
         if not rows:
+            exit_i = min(i + HOLDING_DAYS, len(dates) - 1)
+            bench = _bench_return(close_by_date, cohort[0], dates[exit_i])
             periods.append({"from": cohort[0], "to": cohort[-1],
-                            "return": 0.0, "benchmark_return": None, "n": 0})
+                            "return": 0.0, "benchmark_return": bench, "n": 0})
             continue
         brets = [_bench_return(close_by_date, s.date, s.exit_date) for s in rows]
         brets = [b for b in brets if b is not None]
@@ -135,14 +143,28 @@ def _mean_excess(samples, close_by_date):
     return round(sum(rets) / len(rets) - sum(brets) / len(brets), 6)
 
 
-def _worst_year_excess(samples, close_by_date):
-    """gate 3 子项：按年（holdout）分组，每组 mean(outcome) − mean(同持有期基准)，取最小。"""
+def _excess_by_year(samples, close_by_date):
+    """按年（**全部已判定样本 dev+holdout**）分组 → {year: mean(outcome) − mean(同持有期基准)}。"""
     groups = {}
     for s in samples:
         groups.setdefault(s.date[:4], []).append(s)
-    vals = [v for v in (_mean_excess(g, close_by_date) for g in groups.values())
-            if v is not None]
-    return min(vals) if vals else None
+    out = {}
+    for year, group in sorted(groups.items()):
+        v = _mean_excess(group, close_by_date)
+        if v is not None:
+            out[year] = v
+    return out
+
+
+def _worst_year_excess(samples, close_by_date):
+    """gate 3 子项：全部已判定样本（dev+holdout）按年分组，取最差年份的超额。
+
+    ⚠️ 不能只看 holdout —— 准封存期只有 2026 一年（2026-09-08~11-23），
+    只看 holdout 的话 worst_year_excess 恒等于 holdout.excess，gate 3 的
+    FAIL 就只是 gate 2 的影子，根本没测「跨年份」。
+    """
+    vals = _excess_by_year(samples, close_by_date)
+    return min(vals.values()) if vals else None
 
 
 def _excess_without_top1(samples, close_by_date):
@@ -218,7 +240,8 @@ def build_payload(db_path: str) -> dict:
     holdout_coverage = [cnt for d, cnt in ctx.daily_coverage.items()
                         if T.HOLDOUT_FROM <= d <= T.HOLDOUT_TO]
     data_quality_ok = (
-        all(cnt >= T.MIN_UNIVERSE_COVERAGE for cnt in holdout_coverage)
+        bool(holdout_coverage)     # 空窗口 ≠ 质量好
+        and all(cnt >= T.MIN_UNIVERSE_COVERAGE for cnt in holdout_coverage)
         and not any(T.HOLDOUT_FROM <= d <= T.HOLDOUT_TO
                     for d in ctx.adj_basis_mixed_dates))
 
@@ -278,11 +301,13 @@ def build_payload(db_path: str) -> dict:
         # spec §7.3 说未恢复记 null 并标「未恢复」，但 scoring 把 None 当不可得
         # （会扣 coverage、把人踢出覆盖组）。⇒ 未恢复给一个可排序哨兵
         # （观察到的期数 = 至今未恢复，越大越差），输出仍是 null + recovery_status。
+        # ⚠️ 单位：drawdown_recovery 返回的是 **cohort 步数**（每步 = 10 个交易日），
+        # spec §7.3 要「交易日数」⇒ 这里 × HOLDING_DAYS（末段可能不足 10 日，约数）。
         rec = drawdown_recovery(series)
         if rec is not None:
-            recovery_status, recovery_days = "已恢复", rec
+            recovery_status, recovery_days = "已恢复", rec * HOLDING_DAYS
         elif dd["max_drawdown"] is not None and dd["max_drawdown"] < 0:
-            recovery_status, recovery_days = "未恢复", len(series)
+            recovery_status, recovery_days = "未恢复", len(series) * HOLDING_DAYS
         elif dd["max_drawdown"] == 0:
             recovery_status, recovery_days = "无回撤", 0
         else:
@@ -294,9 +319,14 @@ def build_payload(db_path: str) -> dict:
         regime_rows = by_regime([{"date": s.date, "win": s.win} for s in holdout],
                                  ctx.regime_by_date)
 
-        # gate 3: 分年份的最差超额 + 剔除 outcome_pct 最大的那 1 个样本后的超额
-        worst_year_excess = _worst_year_excess(holdout, close_by_date)
-        excess_without_top1 = _excess_without_top1(holdout, close_by_date)
+        # gate 3: 分年份的最差超额（**全样本 dev+holdout**）+ 剔除 top1 样本后的
+        # holdout 超额。样本不足（< MIN_GATE_SAMPLES）⇒ 两项都给 None（UNAVAILABLE）——
+        # 「样本不足 ≠ 不过」要一条规则贯穿 gate2 / gate3 / state。
+        if enough_samples:
+            worst_year_excess = _worst_year_excess(samples, close_by_date)
+            excess_without_top1 = _excess_without_top1(holdout, close_by_date)
+        else:
+            worst_year_excess = excess_without_top1 = None
 
         m = {
             "oos_excess": holdout_excess,
@@ -459,6 +489,9 @@ def build_payload(db_path: str) -> dict:
                     m["recovery_days"] if m["recovery_status"] in ("已恢复", "无回撤")
                     else None),
                 "recovery_status": m["recovery_status"],
+                "drawdown_recovery_days_note": (
+                    "约：cohort 期数 × %d 个交易日（末段 cohort 可能不足 %d 日）"
+                    % (HOLDING_DAYS, HOLDING_DAYS)),
             },
             "oos": {
                 "dev": {"n": len(dev_samples)},
