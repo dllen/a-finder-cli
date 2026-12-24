@@ -738,8 +738,75 @@ def test_research_flask_page_fetch_path_serves_200(tmp_path, monkeypatch):
     assert client.get("/data/research.json").status_code == 404
 
 
-def test_table_js_kind_list_is_data_driven():
-    """table.js 硬编码 4 个 kind ⇒ 「高胜率」组（280/315 个导出文件含它）永远不渲染。"""
-    src = (ROOT / "static" / "js" / "table.js").read_text(encoding="utf-8")
-    assert "'均线', '买入信号', '信号策略', '多因子'" not in src
-    assert "Object.keys(groups)" in src
+_TABLE_DOM_HARNESS = textwrap.dedent(
+    r'''
+    import { readFileSync } from 'node:fs';
+    import { pathToFileURL } from 'node:url';
+
+    const [groupsPath, tableJsPath] = process.argv.slice(2);
+    const groups = JSON.parse(readFileSync(groupsPath, 'utf8'));
+    const { renderPicksBoard } = await import(pathToFileURL(tableJsPath).href);
+
+    const container = { innerHTML: '' };
+    renderPicksBoard(container, groups, [], { key: null, dir: 1 }, '');
+    process.stdout.write(JSON.stringify({ html: container.innerHTML }));
+    '''
+)
+
+
+def _run_table_dom(tmp_path, groups):
+    """pytest 里跑 node 假 DOM：直接 import table.js，看真实渲染出来的 HTML。"""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("环境没有 node，跳过 table.js 假 DOM 渲染测试")
+    harness = tmp_path / "table_dom_harness.mjs"
+    harness.write_text(_TABLE_DOM_HARNESS, encoding="utf-8")
+    groups_path = tmp_path / "table_groups.json"
+    groups_path.write_text(json.dumps(groups, ensure_ascii=False), encoding="utf-8")
+    result = subprocess.run(
+        [node, str(harness), str(groups_path),
+         str(ROOT / "static" / "js" / "table.js")],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, f"node 假 DOM 渲染失败：\n{result.stderr}"
+    return json.loads(result.stdout)["html"]
+
+
+def _table_row(code, name="测试"):
+    return {
+        "code": code,
+        "name": name,
+        "strategy": "测试策略",
+        "buy": 10.0,
+        "stop": 9.0,
+        "target": 12.0,
+        "day_pct": 1.0,
+        "ret_pct": None,
+        "score": 1.0,
+    }
+
+
+def test_table_js_renders_high_win_rate_group(tmp_path):
+    """「高胜率」组（280/315 个导出文件含它）以前被硬编码 kind 白名单挡住。"""
+    html = _run_table_dom(tmp_path, {"高胜率": [_table_row("600000")]})
+    assert '<h2 class="group__title">高胜率</h2>' in html
+    assert "600000" in html
+
+
+def test_table_js_renders_groups_in_legacy_order_then_unknown(tmp_path):
+    groups = {
+        "高胜率": [_table_row("600005")],
+        "多因子": [_table_row("600004")],
+        "信号策略": [_table_row("600003")],
+        "买入信号": [_table_row("600002")],
+        "均线": [_table_row("600001")],
+        "未知板块": [_table_row("600006")],
+    }
+    html = _run_table_dom(tmp_path, groups)
+    titles = re.findall(r'<h2 class="group__title">(.*?)</h2>', html)
+    assert titles == ["均线", "买入信号", "信号策略", "多因子", "高胜率", "未知板块"]
+
+
+def test_table_js_empty_groups_shows_empty_state(tmp_path):
+    html = _run_table_dom(tmp_path, {})
+    assert "该日期暂无选股数据" in html

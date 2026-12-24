@@ -2,6 +2,10 @@
 
 import { esc, fmt, fmtScore } from './dom.js';
 
+// 既有板块顺序（均线首组）必须保持；「高胜率」是后来出现的组，追加在既有组之后。
+// 未知 kind 按 zh-CN 排序追加在最后。
+const KIND_ORDER = ['均线', '买入信号', '信号策略', '多因子', '高胜率'];
+
 export function sortRows(rows, key, dir, cols) {
   if (!key) return rows;
   const col = cols.find(c => c.key === key);
@@ -48,9 +52,7 @@ export function renderPicksBoard(container, groups, cols, sortState, filterText)
 
   // ⚠️ 2026-12-23：原来硬编码 4 个 kind ⇒「高胜率」组永远不渲染
   // （实测 280/315 个导出 JSON 含该 kind）。改为**从数据取**，
-  // 并按「买入信号 → 信号策略 → 均线 → 多因子 → 高胜率 → 其余」排序，
-  // 保证既有板块顺序不变、新板块追加在后面。
-  const KIND_ORDER = ['买入信号', '信号策略', '均线', '多因子', '高胜率'];
+  // 并按 KIND_ORDER（既有顺序 + 高胜率）排序，新板块追加在后面。
   const kinds = Object.keys(groups).sort((a, b) => {
     const ia = KIND_ORDER.indexOf(a), ib = KIND_ORDER.indexOf(b);
     if (ia === -1 && ib === -1) return a.localeCompare(b, 'zh-CN');
