@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% set active_page = "research" %}
+{% block title %}策略研究，沪深300{% endblock %}
+{% block description %}沪深300 策略的状态机、门槛与评分、胜率与风险指标、滚动样本外与分层结果。{% endblock %}
+{% block body %}
+<main class="container page" id="main">
+  <header class="sheet-head">
+    <h1 class="sheet-date">策略研究</h1>
+    <p class="section-note">
+      本页展示策略的状态、门槛与评分、胜率与风险指标、滚动样本外结果。
+      评估基准日与数据版本固定显示；<strong>算不出来的指标一律标为「不可得」并写明原因</strong>，
+      不用 0 冒充。
+    </p>
+  </header>
+
+  <section id="research-meta" class="research-meta" aria-live="polite"></section>
+  <section id="research-warnings" class="research-warnings"></section>
+
+  <section class="section" aria-labelledby="research-overview-title">
+    <div class="section-head">
+      <h2 id="research-overview-title">① 策略总览</h2>
+      <p class="section-note">按覆盖度分组，组内排名。不同覆盖度的总分不可直接比。</p>
+    </div>
+    <div id="research-overview" class="strategy-cards"></div>
+  </section>
+
+  <section class="section" aria-labelledby="research-gates-title">
+    <div class="section-head">
+      <h2 id="research-gates-title">② 门槛与评分</h2>
+      <p class="section-note">
+        门槛只有 <strong>FAIL</strong> 排除出排名；<strong>◐</strong> 表示部分子项不可得。
+        点行展开看 5 个维度的分项与原始值。
+      </p>
+    </div>
+    <div id="research-gates"></div>
+  </section>
+
+  <section class="section" aria-labelledby="research-metrics-title">
+    <div class="section-head">
+      <h2 id="research-metrics-title">③ 胜率与风险</h2>
+      <p class="section-note">持有周期 10 个交易日。「超额」以真实沪深300 为基准。</p>
+    </div>
+    <div id="research-metrics"></div>
+  </section>
+
+  <section class="section" aria-labelledby="research-oos-title">
+    <div class="section-head">
+      <h2 id="research-oos-title">④ 样本外与分层</h2>
+      <p class="section-note">时间序切分 + purge 10 个交易日。行业分层不可得（行业分类 0/331）。</p>
+    </div>
+    <div id="research-oos"></div>
+  </section>
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ url_for('static', filename='js/research.js') }}"></script>
+{% endblock %}

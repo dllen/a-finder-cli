@@ -33,6 +33,18 @@
   --chart-tooltip-text: #1f2d3d;
 }
 
+/* 策略状态色（2026-12-23 research 页）。
+   ⚠️ 独立于涨跌色 —— tokens.css 里 --color-up 绑在 --color-bad（红）上，
+   状态色不能复用它，否则「ACTIVE」和「上涨」会同色。 */
+:root {
+  --color-state-active: oklch(0.62 0.15 150);
+  --color-state-paper: oklch(0.68 0.14 70);
+  --color-state-oos: oklch(0.60 0.13 240);
+  --color-state-draft: oklch(0.55 0.02 260);
+  --color-state-degraded: oklch(0.72 0.15 95);
+  --color-state-rejected: oklch(0.58 0.19 25);
+}
+
 /* Dark mode — explicit toggle */
 [data-mode="dark"] {
   color-scheme: dark;
@@ -49,6 +61,12 @@
   --chart-ink: #c9d3e0; --chart-axis: #8b95a5; --chart-grid: rgba(201,211,224,0.10);
   --chart-tooltip-bg: rgba(22,25,31,0.96); --chart-tooltip-border: rgba(201,211,224,0.20);
   --chart-tooltip-text: #e6e9ef;
+  --color-state-active: oklch(0.68 0.15 150);
+  --color-state-paper: oklch(0.74 0.14 70);
+  --color-state-oos: oklch(0.66 0.13 240);
+  --color-state-draft: oklch(0.61 0.02 260);
+  --color-state-degraded: oklch(0.78 0.15 95);
+  --color-state-rejected: oklch(0.64 0.19 25);
 }
 
 /* OS preference auto-dark when no explicit mode set */
@@ -68,5 +86,11 @@
     --chart-ink: #c9d3e0; --chart-axis: #8b95a5; --chart-grid: rgba(201,211,224,0.10);
     --chart-tooltip-bg: rgba(22,25,31,0.96); --chart-tooltip-border: rgba(201,211,224,0.20);
     --chart-tooltip-text: #e6e9ef;
+    --color-state-active: oklch(0.68 0.15 150);
+    --color-state-paper: oklch(0.74 0.14 70);
+    --color-state-oos: oklch(0.66 0.13 240);
+    --color-state-draft: oklch(0.61 0.02 260);
+    --color-state-degraded: oklch(0.78 0.15 95);
+    --color-state-rejected: oklch(0.64 0.19 25);
   }
 }

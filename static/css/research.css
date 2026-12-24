@@ -1,0 +1,71 @@
+/* 策略研究页（2026-12-23）。只用 tokens.css 里已有的变量，不新增魔法值。 */
+
+.research-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem;
+  padding: 1rem 0 1.5rem;
+  border-bottom: 1px solid var(--color-border, currentColor);
+}
+.research-meta__item { display: flex; flex-direction: column; gap: 0.2rem; }
+.research-meta__label {
+  font-size: 0.7rem; letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--color-muted, currentColor);
+}
+.research-meta__value { font-size: 0.95rem; font-weight: 600; }
+
+.research-warnings { padding: 0.75rem 0; }
+.research-warnings:empty { display: none; }
+.research-warning {
+  border-left: 3px solid var(--color-state-degraded);
+  padding: 0.5rem 0.75rem; margin-bottom: 0.4rem; font-size: 0.85rem;
+}
+
+.strategy-cards {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 0.75rem;
+}
+.strategy-card {
+  border: 1px solid var(--color-border, currentColor);
+  border-radius: 8px; padding: 0.85rem;
+}
+.strategy-card__head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.strategy-card__name { font-weight: 600; font-size: 0.95rem; }
+.strategy-card__family { font-size: 0.75rem; color: var(--color-muted, currentColor); }
+.strategy-card__score { font-size: 1.5rem; font-weight: 700; margin-top: 0.5rem; }
+.strategy-card__score small { font-size: 0.75rem; font-weight: 400; color: var(--color-muted, currentColor); }
+.strategy-card__reason { font-size: 0.8rem; margin-top: 0.4rem; color: var(--color-muted, currentColor); }
+.strategy-card__caveat { font-size: 0.78rem; margin-top: 0.35rem; color: var(--color-state-degraded); }
+
+.state-badge {
+  display: inline-block; padding: 0.1rem 0.4rem; border-radius: 3px;
+  font-size: 0.7rem; color: #fff; white-space: nowrap;
+}
+.state-badge--ACTIVE { background: var(--color-state-active); }
+.state-badge--PAPER_TRADING { background: var(--color-state-paper); }
+.state-badge--OOS_VALIDATED { background: var(--color-state-oos); }
+.state-badge--BACKTESTED,
+.state-badge--DISCOVERED { background: var(--color-state-draft); }
+.state-badge--DEGRADED { background: var(--color-state-degraded); color: #1d1d1f; }
+.state-badge--REJECTED,
+.state-badge--SUSPENDED { background: var(--color-state-rejected); }
+
+.gate-mark { font-weight: 700; }
+.gate-mark--PASS { color: var(--color-state-active); }
+.gate-mark--FAIL { color: var(--color-state-rejected); }
+.gate-mark--PARTIAL { color: var(--color-state-degraded); }
+.gate-mark--UNAVAILABLE { color: var(--color-muted, currentColor); }
+
+.coverage-bar { height: 4px; border-radius: 2px; background: var(--color-muted, currentColor); overflow: hidden; }
+.coverage-bar__fill { height: 100%; background: var(--color-accent, currentColor); }
+
+.unavailable { color: var(--color-muted, currentColor); font-size: 0.8rem; }
+.unavailable__reason { display: block; font-size: 0.72rem; }
+
+.dim-detail { background: var(--color-subtle, transparent); }
+.dim-detail td, .dim-detail th { font-size: 0.8rem; }
+
+@media (max-width: 48rem) {
+  .research-meta { grid-template-columns: repeat(2, 1fr); }
+  .strategy-cards { grid-template-columns: 1fr; }
+}
