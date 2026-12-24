@@ -101,12 +101,15 @@ class TestBriefingRendering:
     def test_escapes_llm_output(self):
         """LLM 产出的 text/reason 不可信，必须转义后再插入 DOM。"""
         js = self._js_source()
-        assert "function escapeHtml(" in js, "缺 escapeHtml"
-        # renderOverview / renderInsight 里必须用上
-        for fn in ("renderOverview", "renderInsight"):
+        assert "from './dom.js'" in js, "必须复用 dom.js 的 esc / $"
+        assert "function escapeHtml" not in js, "自造 escapeHtml 已废弃"
+        # 所有会渲染 data 的函数里都必须用上 esc
+        for fn in ("renderOverview", "renderRegime", "renderInsight",
+                   "renderTimeline", "renderEvents",
+                   "renderStockAdvice", "renderCbAdvice"):
             start = js.index("function " + fn + "(")
             body = js[start:start + 4000]
-            assert "escapeHtml(" in body, fn + " 未对 LLM 产出做转义"
+            assert "esc(" in body, fn + " 未对 LLM 产出做转义"
 
     def test_empty_data_hides_the_block(self):
         """数据为空时整块不渲染（不占版面）。"""
@@ -227,3 +230,30 @@ class TestMarketRegimeRendering:
         """f* 仍然不能进简报（RSI超卖 f*=17.2 ⇒ 会被误读成满仓）。"""
         js = self._js_source()
         assert "f_star" not in js, "前端不该引用 f_star"
+
+
+def test_briefing_js_escapes_all_llm_fields():
+    """LLM 产物直接进 innerHTML ⇒ XSS。必须全部走 esc。"""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+    # 自造 escapeHtml 是错的 —— 必须用 dom.js 的 esc
+    assert "function escapeHtml" not in src
+    assert "from './dom.js'" in src
+    for needle in ("intraday_nodes", "events", "picks", "alerts"):
+        assert needle in src
+
+
+def test_briefing_js_does_not_gate_on_input_date():
+    """briefing-input.json 只有当天一份 ⇒ 用 input.date === date 把门 ⇒ 历史日期全是空页。"""
+    from pathlib import Path
+    src = (Path(__file__).resolve().parent.parent / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+    assert "input.date === date" not in src
+
+
+def test_briefing_js_reads_dated_input_archive():
+    """历史日期要读按日期归档的 briefing-input-<date>.json（否则还是空页）。"""
+    from pathlib import Path
+    js = (Path(__file__).resolve().parent.parent / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+    api = (Path(__file__).resolve().parent.parent / "static" / "js" / "api.js").read_text(encoding="utf-8")
+    assert "fetchBriefingInput(date)" in js, "loadBriefing 没按日期取 input"
+    assert "briefing-input-" in api, "api.js 没读按日期归档的 input"

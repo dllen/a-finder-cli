@@ -525,14 +525,15 @@ def _read_cb_alerts(site_data: Path) -> list:
 
 
 def build_briefing_input(site_data: Path | None = None,
-                        db_path: str | None = None) -> dict:
+                        db_path: str | None = None,
+                        date: str | None = None) -> dict:
     """提取简报所需的结构化数据（**不依赖任何外部看板**）。
 
     日期以我们自己的 DB 为准（MAX(daily_prices.trade_date)）——
     ETF 下线前是「DB 日期优先、ETF 快照日期兜底」，现在只剩 DB 一个来源。
     """
-    db_date = ""
-    if db_path:
+    db_date = date or ""
+    if db_path and not db_date:
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
             row = conn.execute("SELECT MAX(trade_date) FROM daily_prices").fetchone()
@@ -595,17 +596,26 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="生成每日简报输入数据")
     ap.add_argument("--db", default="hs300.db")
     ap.add_argument("--out", default="data")
+    ap.add_argument("--date", default="",
+                    help="指定日期（回填历史归档用）；默认取库里最新交易日")
     args = ap.parse_args()
 
     root = Path(__file__).resolve().parent.parent
     site_data = root / "site" / "data"
     out_dir = root / args.out
 
-    result = build_briefing_input(site_data=site_data, db_path=str(root / args.db))
+    result = build_briefing_input(site_data=site_data, db_path=str(root / args.db),
+                                  date=args.date or None)
 
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "briefing-input.json"
-    out_path.write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    payload = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    out_path.write_text(payload, encoding="utf-8")
+    # 按日期归档：历史日期的 LLM 叙事版只有解读，硬数据（建议/市场概况/策略证据）
+    # 必须从这一天的 input 合并回来。固定名仍写一份给「当天」与旧调用方用。
+    date = result.get("date") or ""
+    if date:
+        (out_dir / f"briefing-input-{date}.json").write_text(payload, encoding="utf-8")
     print(f"[briefing] {out_path} ({result['date']}, trading={result['is_trading_day']})")
     return 0
 

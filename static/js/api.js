@@ -104,10 +104,22 @@ export function fetchCbAlerts() {
 // 每日简报（2026-11-25 新增）
 // ---------------------------------------------------------------------------
 
-export function fetchBriefingInput() {
-  return isStatic()
-    ? getJSON(dsPath('data/briefing-input.json'))
-    : getJSON('/api/briefing/input');
+export async function fetchBriefingInput(date) {
+  if (!date) {
+    return isStatic()
+      ? getJSON(dsPath('data/briefing-input.json'))
+      : getJSON('/api/briefing/input');
+  }
+  if (!isStatic()) return getJSON('/api/briefing/input', { date });
+  // 历史日期读按日期归档的输入（briefing-input-<date>.json）
+  try {
+    return await getJSON(dsPath('data/briefing-input-' + date + '.json'));
+  } catch (e) {
+    // 兼容还没归档的旧部署：固定名 input 只在日期一致时可用
+    const current = await getJSON(dsPath('data/briefing-input.json'));
+    if (current && current.date === date) return current;
+    throw e;
+  }
 }
 
 export function fetchBriefingDates() {

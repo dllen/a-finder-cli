@@ -427,34 +427,55 @@ def create_app(db_path="hs300.db", top=10):
 
     @app.get("/api/briefing/input")
     def briefing_input():
-        path = BRIEFING_DATA_DIR / "briefing-input.json"
+        date = request.args.get("date", "")
+        path = BRIEFING_DATA_DIR / (
+            f"briefing-input-{date}.json" if date else "briefing-input.json")
+        if date and not path.exists():
+            # 兼容还没按日期归档的旧数据：固定名 input 只在 date 一致时可用
+            legacy = BRIEFING_DATA_DIR / "briefing-input.json"
+            try:
+                if (legacy.exists()
+                        and json.loads(legacy.read_text(encoding="utf-8")).get("date") == date):
+                    path = legacy
+            except (json.JSONDecodeError, OSError):
+                pass
         if not path.exists():
             return jsonify({"error": "简报数据未生成"}), 404
         return jsonify(json.loads(path.read_text(encoding="utf-8")))
 
     @app.get("/api/briefing/dates")
     def briefing_dates():
-        dates = []
+        dates: set[str] = set()
         for f in sorted(BRIEFING_SITE_DIR.glob("briefing-*.json"), reverse=True):
             d = f.stem[len("briefing-"):]
             if len(d) == 10:
-                dates.append(d)
+                dates.add(d)
+        # 按日期归档的 input（没有 LLM 叙事版时，日期筛选也要能选到）
+        for f in BRIEFING_DATA_DIR.glob("briefing-input-*.json"):
+            d = f.stem[len("briefing-input-"):]
+            if len(d) == 10:
+                dates.add(d)
         inp = BRIEFING_DATA_DIR / "briefing-input.json"
         if inp.exists():
             try:
                 data = json.loads(inp.read_text(encoding="utf-8"))
                 d = data.get("date", "")
-                if d and d not in dates:
-                    dates.insert(0, d)
+                if d:
+                    dates.add(d)
             except (json.JSONDecodeError, OSError):
                 pass
-        return jsonify({"dates": dates})
+        return jsonify({"dates": sorted(dates, reverse=True)})
 
     @app.get("/api/briefing/<date>")
     def briefing_for_date(date):
         llm_path = BRIEFING_SITE_DIR / f"briefing-{date}.json"
         if llm_path.exists():
             return jsonify(json.loads(llm_path.read_text(encoding="utf-8")))
+        dated = BRIEFING_DATA_DIR / f"briefing-input-{date}.json"
+        if dated.exists():
+            data = json.loads(dated.read_text(encoding="utf-8"))
+            data["_fallback"] = True
+            return jsonify(data)
         inp = BRIEFING_DATA_DIR / "briefing-input.json"
         if inp.exists():
             data = json.loads(inp.read_text(encoding="utf-8"))

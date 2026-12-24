@@ -325,7 +325,7 @@ BRIEFING_SOURCE_DIR = Path(__file__).parent / "data"
 
 
 def _export_briefing_data(data_dir: Path) -> bool:
-    """拷贝 briefing-input.json + briefing-*.json 到静态站，生成 briefing-dates.json。"""
+    """拷贝 briefing-input.json + 按日期归档的 input + briefing-*.json，生成 briefing-dates.json。"""
     src_dir = BRIEFING_SOURCE_DIR
     if not src_dir.is_dir():
         return False
@@ -333,9 +333,19 @@ def _export_briefing_data(data_dir: Path) -> bool:
     if not inp.exists():
         return False
     shutil.copy(inp, data_dir / "briefing-input.json")
+    dates: set[str] = set()
+    # 按日期归档的 briefing 输入：历史日期的硬数据（建议/市场概况/策略证据）
+    # 只存在这里；前端 fetchBriefingInput(date) 读的就是它。
+    for f in sorted(src_dir.glob("briefing-input-*.json")):
+        d = f.stem[len("briefing-input-"):]
+        if len(d) != 10:
+            continue
+        dst = data_dir / f.name
+        if f.resolve() != dst.resolve():
+            shutil.copy(f, dst)
+        dates.add(d)
     # Copy any LLM-generated briefing files from site/data/
     site_data = Path(__file__).parent / "site" / "data"
-    dates = []
     if site_data.is_dir():
         for f in sorted(site_data.glob("briefing-*.json"), reverse=True):
             d = f.stem[len("briefing-"):]
@@ -343,16 +353,17 @@ def _export_briefing_data(data_dir: Path) -> bool:
                 dst = data_dir / f.name
                 if f.resolve() != dst.resolve():
                     shutil.copy(f, dst)
-                dates.append(d)
+                dates.add(d)
     # Include input date
     try:
         input_data = json.loads(inp.read_text(encoding="utf-8"))
         d = input_data.get("date", "")
-        if d and d not in dates:
-            dates.insert(0, d)
+        if d:
+            dates.add(d)
     except (json.JSONDecodeError, OSError):
         pass
-    json.dump({"dates": dates}, (data_dir / "briefing-dates.json").open("w"), ensure_ascii=False)
+    json.dump({"dates": sorted(dates, reverse=True)},
+              (data_dir / "briefing-dates.json").open("w"), ensure_ascii=False)
     return True
 
 

@@ -175,6 +175,60 @@ class TestBriefingExport:
         assert "每日简报" in html
         assert 'id="briefing-timeline"' in html
 
+
+class TestBriefingInputArchive:
+    """简报输入的按日期归档（历史日期不再空页）。"""
+
+    def test_main_writes_dated_archive(self, tmp_path, monkeypatch):
+        mod = _load_script()
+        monkeypatch.setattr(
+            mod, "build_briefing_input",
+            lambda **kw: {"date": "2026-11-24", "is_trading_day": True},
+        )
+        out = tmp_path / "out"
+        monkeypatch.setattr(sys, "argv", ["generate_briefing_input.py", "--out", str(out)])
+        assert mod.main() == 0
+        assert json.loads((out / "briefing-input.json").read_text(encoding="utf-8"))["date"] == "2026-11-24"
+        dated = out / "briefing-input-2026-11-24.json"
+        assert dated.exists(), "必须按日期归档"
+        assert json.loads(dated.read_text(encoding="utf-8"))["date"] == "2026-11-24"
+
+    def test_export_copies_dated_archives(self, tmp_path, monkeypatch):
+        import export_json as ex
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "briefing-input.json").write_text('{"date":"2026-11-25"}', encoding="utf-8")
+        (src / "briefing-input-2026-11-24.json").write_text('{"date":"2026-11-24"}', encoding="utf-8")
+        monkeypatch.setattr(ex, "BRIEFING_SOURCE_DIR", src)
+        data_dir = tmp_path / "data"
+        data_dir.mkdir()
+        assert ex._export_briefing_data(data_dir) is True
+        assert (data_dir / "briefing-input.json").exists()
+        assert (data_dir / "briefing-input-2026-11-24.json").exists()
+        dates = json.loads((data_dir / "briefing-dates.json").read_text(encoding="utf-8"))["dates"]
+        assert "2026-11-24" in dates, "归档日期要进日期筛选"
+
+    def test_build_briefing_input_accepts_explicit_date(self, tmp_path):
+        """--date 可以回填历史归档（默认仍是库里最新交易日）。"""
+        import sqlite3
+        mod = _load_script()
+        db = tmp_path / "d.db"
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute(
+                "CREATE TABLE daily_prices (code TEXT, trade_date TEXT, close REAL, "
+                "volume REAL, amount REAL, pct_change REAL, adj_basis TEXT)")
+            conn.execute(
+                "INSERT INTO daily_prices VALUES ('A','2026-11-24',10,1,1,1.0,'none')")
+            conn.execute(
+                "INSERT INTO daily_prices VALUES ('A','2026-11-25',10,1,1,1.0,'none')")
+            conn.commit()
+        finally:
+            conn.close()
+        assert mod.build_briefing_input(db_path=str(db))["date"] == "2026-11-25"
+        assert mod.build_briefing_input(
+            db_path=str(db), date="2026-11-24")["date"] == "2026-11-24"
+
 class TestMarketOverview:
     """市场宽度统计（§3.1 market_overview）。"""
 

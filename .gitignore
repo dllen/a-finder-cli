@@ -44,3 +44,4 @@ deploy/com.afinder.fallback.plist
 /wx.jpeg
 .superpowers/
 data/briefing-input.json
+data/briefing-input-*.json

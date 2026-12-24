@@ -810,3 +810,9 @@ def test_table_js_renders_groups_in_legacy_order_then_unknown(tmp_path):
 def test_table_js_empty_groups_shows_empty_state(tmp_path):
     html = _run_table_dom(tmp_path, {})
     assert "该日期暂无选股数据" in html
+
+
+def test_cb_page_has_status_element():
+    """cb.html 没有 #status ⇒ dom.js 的 setStatus 静默 return ⇒ 错误被吞。"""
+    cb = (ROOT / "templates" / "cb.html").read_text(encoding="utf-8")
+    assert 'id="status"' in cb

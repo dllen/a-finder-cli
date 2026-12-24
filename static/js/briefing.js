@@ -5,8 +5,10 @@
  * 无论 LLM 叙事版还是数据兜底版都渲染同一份 —— 买卖建议不做 LLM 生成。
  */
 import { fetchBriefing, fetchBriefingDates, fetchBriefingInput } from "./api.js";
-
-function $(id) { return document.getElementById(id); }
+// ⚠️ 2026-12-23：删除自造的 escapeHtml，统一用 dom.js 的 esc。
+// 原来的自造版只用在叙事/策略证据上，LLM 产物（intraday_nodes / events /
+// picks / alerts）仍原样进 innerHTML ⇒ XSS。
+import { $, esc } from './dom.js';
 
 function fmt(v, n) { return Number(v).toFixed(n == null ? 1 : n); }
 function signed(v, n) { const x = Number(v); return (x > 0 ? "+" : "") + fmt(x, n); }
@@ -40,7 +42,7 @@ function renderOverview(data) {
   let html = '<h2 class="briefing-section__title">市场概况</h2>';
 
   if (summary) {
-    html += '<p class="briefing-narrative">' + escapeHtml(summary) + '</p>';
+    html += '<p class="briefing-narrative">' + esc(summary) + '</p>';
   }
 
   if (total > 0) {
@@ -55,7 +57,7 @@ function renderOverview(data) {
                 : "breadth-bar__seg--flat";
       const w = (d.count / total * 100).toFixed(2);
       html += '<span class="breadth-bar__seg ' + cls + '" style="width:' + w + '%" title="' +
-              escapeHtml(d.label + " " + d.count + " 家") + '"></span>';
+              esc(d.label + " " + d.count + " 家") + '"></span>';
     }
     html += "</div>";
     html += '<div class="breadth-legend">';
@@ -70,7 +72,7 @@ function renderOverview(data) {
     html += '<div class="briefing-dist">';
     for (const d of dist) {
       html += '<div class="briefing-dist__item">';
-      html += '<span class="briefing-dist__label">' + escapeHtml(d.label) + "</span>";
+      html += '<span class="briefing-dist__label">' + esc(d.label) + "</span>";
       html += '<span class="briefing-dist__count">' + fmt(d.count, 0) + "</span>";
       html += "</div>";
     }
@@ -103,7 +105,7 @@ function renderRegime(data) {
             : mr.regime === "bear" ? "briefing-down" : "briefing-flat";
   let html = '<h2 class="briefing-section__title">市场状态</h2>';
   html += '<p class="briefing-fact">当前市场状态 <span class="briefing-data ' + cls + '">';
-  html += escapeHtml(label) + "</span>";
+  html += esc(label) + "</span>";
   if (mr.confidence != null) {
     html += "（确信度 " + fmt(Number(mr.confidence) * 100, 0) + "%）";
   }
@@ -120,7 +122,7 @@ function renderRegime(data) {
       const usable = items.filter((x) => x.usable);
       html += '<div class="briefing-dist__item">';
       html += '<span class="briefing-dist__label">' +
-              escapeHtml(REGIME_LABEL[reg] || reg) + "</span>";
+              esc(REGIME_LABEL[reg] || reg) + "</span>";
       html += '<span class="briefing-dist__count">' + usable.length + " 个可用</span>";
       html += "</div>";
     }
@@ -139,7 +141,7 @@ function renderRegime(data) {
       const e = x.expectancy_pct;
       const ecls = e == null ? "" : (e > 0 ? "briefing-up" : e < 0 ? "briefing-down" : "briefing-flat");
       const stop = x.implied_stop_pct == null ? "—" : fmt(x.implied_stop_pct, 2) + "%";
-      html += "<tr><td>" + escapeHtml(x.strategy) + "</td>";
+      html += "<tr><td>" + esc(x.strategy) + "</td>";
       html += "<td>" + fmt(x.n, 0) + "</td>";
       html += '<td class="' + ecls + '">' + (e == null ? "—" : fmt(e, 2) + "%") + "</td>";
       html += "<td>" + stop + "</td></tr>";
@@ -161,7 +163,7 @@ function renderInsight(data) {
   let html = "";
   if (commentary) {
     html += '<h2 class="briefing-section__title">选股解读</h2>';
-    html += '<p class="briefing-narrative">' + escapeHtml(commentary) + "</p>";
+    html += '<p class="briefing-narrative">' + esc(commentary) + "</p>";
   }
 
   // 指标条：相对表现是简报的核心
@@ -187,8 +189,8 @@ function renderInsight(data) {
     html += '<div class="briefing-metrics">';
     for (const m of metrics) {
       html += '<div class="briefing-metric">';
-      html += '<span class="briefing-metric__label">' + escapeHtml(m.label) + "</span>";
-      html += '<span class="briefing-metric__value ' + m.cls + '">' + escapeHtml(m.value) + "</span>";
+      html += '<span class="briefing-metric__label">' + esc(m.label) + "</span>";
+      html += '<span class="briefing-metric__value ' + m.cls + '">' + esc(m.value) + "</span>";
       html += "</div>";
     }
     html += "</div>";
@@ -222,12 +224,12 @@ function renderInsight(data) {
       const stableText = m.stable ? "稳定" : "不稳定";
       if (e != null && e > 0 && m.stable === true && m.enough_samples === true) pass++;
       html += "<tr>";
-      html += "<td>" + escapeHtml(m.strategy || "") + "</td>";
+      html += "<td>" + esc(m.strategy || "") + "</td>";
       html += '<td class="num">' + fmt(m.count, 0) + "</td>";
       html += '<td class="num">' +
               (m.hist_win_rate == null ? "—" : fmt(m.hist_win_rate, 1) + "%") + "</td>";
       html += '<td class="num ' + eCls + '">' + eText + thin + "</td>";
-      html += "<td>" + escapeHtml(stableText) + "</td>";
+      html += "<td>" + esc(stableText) + "</td>";
       html += '<td class="num"' + stopAttr + ">" + stopText + "</td>";
       html += "</tr>";
     }
@@ -245,12 +247,12 @@ function renderInsight(data) {
       const pctText = pct == null ? "无" : signed(pct, 2) + "%";
       const pctCls = pct == null ? "briefing-flat" : pct > 0 ? "briefing-up" : "briefing-down";
       html += '<div class="pick-card">';
-      html += '<div class="pick-card__name">' + escapeHtml(p.name || "") + "</div>";
-      html += '<div class="pick-card__code">' + escapeHtml(p.code || "") +
-              (p.strategy ? " · " + escapeHtml(p.strategy) : "") + "</div>";
-      html += '<div class="pick-card__pct ' + pctCls + '">' + escapeHtml(pctText) + "</div>";
+      html += '<div class="pick-card__name">' + esc(p.name || "") + "</div>";
+      html += '<div class="pick-card__code">' + esc(p.code || "") +
+              (p.strategy ? " · " + esc(p.strategy) : "") + "</div>";
+      html += '<div class="pick-card__pct ' + pctCls + '">' + esc(pctText) + "</div>";
       if (p.reason) {
-        html += '<div class="pick-card__strategy">' + escapeHtml(p.reason) + "</div>";
+        html += '<div class="pick-card__strategy">' + esc(p.reason) + "</div>";
       }
       html += "</div>";
     }
@@ -258,13 +260,6 @@ function renderInsight(data) {
   }
 
   host.innerHTML = html;
-}
-
-/* HTML 转义 —— LLM 产出的 text/reason 不可信，必须转义后再插入 */
-function escapeHtml(s) {
-  return String(s == null ? "" : s)
-    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function renderTimeline(data, isFallback) {
@@ -277,21 +272,21 @@ function renderTimeline(data, isFallback) {
   if (!nodes.length && !intra) { host.innerHTML = ""; return; }
 
   const intraDate = data.intraday_date || data.date || "";
-  const dateNote = intraDate && intraDate !== (data.date || "") ? "（数据截至 " + intraDate + "）" : "";
+  const dateNote = intraDate && intraDate !== (data.date || "") ? "（数据截至 " + esc(intraDate) + "）" : "";
   let html = '<h2 class="briefing-timeline__title">当日盘中节奏' + dateNote + '</h2>';
   if (nodes.length) {
     for (const node of nodes) {
-      html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">${node.time || ""}</time><p class="tl-text">${node.text || ""}</p></div>`;
+      html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">${esc(node.time || "")}</time><p class="tl-text">${esc(node.text || "")}</p></div>`;
     }
   } else if (intra) {
     const peak = intra.peak_minute || {};
     const hourly = intra.hourly_flow || [];
     if (hourly.length) {
       const first = hourly[0];
-      html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">${first.hour.split("-")[0]}</time><p class="tl-text tl-text--fallback">开盘首小时成交 <span class="tl-data">${fmt(first.amount_yi)} 亿</span></p></div>`;
+      html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">${esc(first.hour.split("-")[0])}</time><p class="tl-text tl-text--fallback">开盘首小时成交 <span class="tl-data">${fmt(first.amount_yi)} 亿</span></p></div>`;
     }
     if (peak.time) {
-      html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">${peak.time}</time><p class="tl-text tl-text--fallback">全天峰值 <span class="tl-data">${fmt(peak.amount_yi)} 亿/分钟</span></p></div>`;
+      html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">${esc(peak.time)}</time><p class="tl-text tl-text--fallback">全天峰值 <span class="tl-data">${fmt(peak.amount_yi)} 亿/分钟</span></p></div>`;
     }
     html += `<div class="tl-node"><span class="tl-dot"></span><time class="tl-time">15:00</time><p class="tl-text tl-text--fallback">收盘，全日成交 <span class="tl-data">${fmt(intra.total_amount_yi)} 亿</span>，净${intra.total_netflow_yi >= 0 ? "申购" : "赎回"} <span class="tl-data">${fmt(Math.abs(intra.total_netflow_yi))} 亿</span></p></div>`;
   }
@@ -305,7 +300,7 @@ function renderEvents(data) {
   if (!events.length) { host.innerHTML = ""; return; }
   let html = '<h2 class="briefing-events__title">近期事件回顾</h2>';
   for (const e of events) {
-    html += `<div class="event-item"><span class="event-date">${(e.date || "").slice(5)}</span><span class="event-type">${e.type || ""}</span><span class="event-detail">${e.detail || e.text || ""}</span></div>`;
+    html += `<div class="event-item"><span class="event-date">${esc((e.date || "").slice(5))}</span><span class="event-type">${esc(e.type || "")}</span><span class="event-detail">${esc(e.detail || e.text || "")}</span></div>`;
   }
   host.innerHTML = html;
 }
@@ -324,9 +319,9 @@ function renderStockAdvice(data) {
   html += '</tr></thead><tbody>';
   for (const s of buy) {
     html += `<tr>
-      <td class="advice-code">${s.code || ""}</td>
-      <td>${s.name || ""}</td>
-      <td class="advice-strategy">${s.strategy || ""}</td>
+      <td class="advice-code">${esc(s.code || "")}</td>
+      <td>${esc(s.name || "")}</td>
+      <td class="advice-strategy">${esc(s.strategy || "")}</td>
       <td class="num">${fmt(s.buy, 2)}</td>
       <td class="num">${fmt(s.stop, 2)}</td>
       <td class="num">${fmt(s.target, 2)}</td>
@@ -354,15 +349,15 @@ function renderCbAdvice(data) {
     html += '<th>代码</th><th>名称</th><th class="num">现价</th><th class="num">止损价</th><th class="num">止盈价</th><th class="num">评分</th><th>理由</th>';
     html += '</tr></thead><tbody>';
     for (const c of buy) {
-      const note = c.risk_note ? ' <span class="cb-risk">' + c.risk_note + '</span>' : '';
+      const note = c.risk_note ? ' <span class="cb-risk">' + esc(c.risk_note) + '</span>' : '';
       html += `<tr>
-        <td class="advice-code">${c.code || ""}</td>
-        <td>${c.name || ""}</td>
+        <td class="advice-code">${esc(c.code || "")}</td>
+        <td>${esc(c.name || "")}</td>
         <td class="num">${fmt(c.price, 2)}</td>
         <td class="num">${fmt(c.stop, 2)}</td>
         <td class="num">${fmt(c.target, 2)}</td>
         <td class="num">${fmt(c.score, 1)}</td>
-        <td class="advice-reason">${c.reason || ""}${note}</td>
+        <td class="advice-reason">${esc(c.reason || "")}${note}</td>
       </tr>`;
     }
     html += '</tbody></table></div>';
@@ -371,7 +366,7 @@ function renderCbAdvice(data) {
     html += '<h2 class="briefing-section__title">转债退出预警</h2>';
     html += '<div class="advice-table-wrap"><table class="advice-table"><thead><tr><th>代码</th><th>名称</th><th>类型</th><th>原因</th></tr></thead><tbody>';
     for (const a of alerts) {
-      html += `<tr><td class="advice-code">${a.code || ""}</td><td>${a.name || ""}</td><td class="briefing-down">${a.type || ""}</td><td>${a.reason || ""}</td></tr>`;
+      html += `<tr><td class="advice-code">${esc(a.code || "")}</td><td>${esc(a.name || "")}</td><td class="briefing-down">${esc(a.type || "")}</td><td>${esc(a.reason || "")}</td></tr>`;
     }
     html += '</tbody></table></div>';
   }
@@ -384,19 +379,28 @@ async function loadBriefing(date) {
     try {
       data = await fetchBriefing(date);
     } catch (e) {
-      data = await fetchBriefingInput();
-      if (data && data.date === date) { data._fallback = true; } else { throw e; }
+      // 无 LLM 叙事版 ⇒ 用该日期的确定性输入兜底（按日期归档）
+      data = await fetchBriefingInput(date);
+      data._fallback = true;
     }
     // 硬数据永远从 briefing-input 读（LLM 叙事版只提供解读，不含建议/状态）
     // ⚠️ market_regime 也走这条路 —— LLM 叙事版的 JSON 里没有它，
     // 不合并的话「市场状态」那块在 LLM 版页面会整个消失。
-    if (!data.stock_advice || !data.cb_advice || !data.market_regime) {
+    // ⚠️ 不按 input.date 把门 —— 旧版 briefing-input.json 只有当天一份，
+    // 用日期把门会让历史日期只剩「今日亮点」。现在按日期读归档
+    // （briefing-input-<date>.json），归档缺失时由 api.js 在 date 相符时
+    // 退回固定名文件。
+    if (!data.stock_advice || !data.cb_advice || !data.market_regime
+        || !data.market_overview || !data.picks_insight) {
       try {
-        const input = await fetchBriefingInput();
-        if (input && input.date === date) {
+        const input = await fetchBriefingInput(date);
+        if (input) {
           data.stock_advice = input.stock_advice || data.stock_advice;
           data.cb_advice = input.cb_advice || data.cb_advice;
           data.market_regime = input.market_regime || data.market_regime;
+          data.market_overview = input.market_overview || data.market_overview;
+          data.picks_insight = input.picks_insight || data.picks_insight;
+          data.track_record = input.track_record || data.track_record;
         }
       } catch (e) { /* 建议数据可选，缺失时表格为空 */ }
     }
@@ -460,7 +464,7 @@ async function init() {
     }
   } catch (err) {
     const host = $("briefing-timeline");
-    if (host) host.innerHTML = '<p class="briefing-empty">加载失败：' + (err.message || err) + '</p>';
+    if (host) host.innerHTML = '<p class="briefing-empty">加载失败：' + esc(err.message || err) + '</p>';
   }
 }
 
