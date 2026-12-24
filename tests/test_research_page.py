@@ -1,7 +1,13 @@
 """research 页的模板与渲染。"""
+import json
 import math
 import re
+import shutil
+import subprocess
+import textwrap
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 CSS_DIR = ROOT / "static" / "css"
@@ -148,3 +154,419 @@ def test_research_js_renders_unavailable_as_text_not_zero():
 def test_research_js_has_error_state():
     src = (ROOT / "static" / "js" / "research.js").read_text(encoding="utf-8")
     assert "catch" in src
+
+
+# ---------- Task 13 渲染回归：pytest 里跑 node 假 DOM ----------
+
+GATE_IDS = (
+    "data_quality", "oos_economic", "no_single_dependency",
+    "param_robustness", "capacity_turnover", "no_unexplained_anomaly",
+)
+# data_quality=PASS, oos=FAIL, no_single=PARTIAL, param=UNAVAILABLE,
+# capacity=PASS, anomaly=PARTIAL
+GATE_RESULTS = ("PASS", "FAIL", "PARTIAL", "UNAVAILABLE", "PASS", "PARTIAL")
+DIM_IDS = (
+    "oos_risk_adjusted", "stability", "drawdown", "calibration",
+    "turnover_cost_capacity",
+)
+DIM_WEIGHTS = (0.30, 0.25, 0.20, 0.15, 0.10)
+XSS = '<img src=x onerror=alert(1)>'
+
+
+def _build_strategy(name, group, rank, total, coverage, *,
+                    no_data=False, xss=False, reverse_gates=False):
+    gates = []
+    for i, gid in enumerate(GATE_IDS):
+        result = "UNAVAILABLE" if no_data else GATE_RESULTS[i]
+        gates.append({
+            "id": gid,
+            "result": result,
+            "reason": (f"{gid} 不可得" if no_data else f"{gid} 的判定理由"),
+            "needs": None,
+            "unavailable_sub": [],
+            "evidence": {},
+        })
+    if xss:
+        gates[0]["reason"] = XSS + " gate"
+    if reverse_gates:
+        gates.reverse()
+
+    dims = []
+    for i, (did, weight) in enumerate(zip(DIM_IDS, DIM_WEIGHTS)):
+        dims.append({
+            "id": did,
+            "weight": weight,
+            "score": None if no_data else round(80.0 - i, 1),
+            "coverage": 0.0 if no_data else coverage,
+            "reason": "该维度全部子项不可得" if no_data else None,
+            "needs": "补齐数据后重算" if no_data else None,
+            "unavailable_sub": ["子项不可得"] if no_data else [],
+            "unavailable_reason": {},
+        })
+
+    if no_data:
+        win_rates = {
+            "stock_positive": None,
+            "stock_excess": None,
+            "portfolio_positive_period": None,
+            "portfolio_excess": None,
+            "probability_calibration": None,
+            "calibration_note": "不可得：无预测模型",
+            "n_periods": 0,
+        }
+        risk = {
+            "annual_return": None,
+            "annual_excess": None,
+            "max_drawdown": None,
+            "annual_vol": None,
+            "sharpe": None,
+            "sortino": None,
+            "calmar": None,
+            "turnover": None,
+            "cost": None,
+            "cost_note": None,
+            "capacity": None,
+            "capacity_note": "不可得：无市值字段",
+        }
+        oos = {
+            "dev": {"n": 100},
+            "holdout": {"n": 0, "excess": None, "sharpe": None},
+            "by_year": [],
+            "by_regime": [],
+            "by_industry": None,
+            "by_industry_note": "不可得：行业分类 0/331",
+        }
+    else:
+        win_rates = {
+            "stock_positive": 0.4,
+            "stock_excess": 0.3,
+            "portfolio_positive_period": 0.6,
+            "portfolio_excess": 0.2,
+            "probability_calibration": None,
+            "calibration_note": "不可得：无预测模型",
+            "n_periods": 5,
+        }
+        risk = {
+            "annual_return": 0.15,
+            "annual_excess": 0.05,
+            "max_drawdown": -0.1,
+            "annual_vol": 0.2,
+            "sharpe": 1.23,
+            "sortino": 1.5,
+            "calmar": 0.8,
+            "turnover": 0.9,
+            "cost": 0.01,
+            "cost_note": None,
+            "capacity": None,
+            "capacity_note": "不可得：无市值字段",
+        }
+        oos = {
+            "dev": {"n": 100},
+            "holdout": {"n": 30, "excess": 0.03, "sharpe": 1.1},
+            "by_year": [{"year": 2026, "win_rate": 0.4}],
+            "by_regime": [{"regime": "bull", "win_rate": 0.5}],
+            "by_industry": None,
+            "by_industry_note": "不可得：行业分类 0/331",
+        }
+        if xss:
+            win_rates["calibration_note"] = XSS + " calibration"
+            risk["capacity_note"] = XSS + " capacity"
+            oos["by_industry_note"] = XSS + " industry"
+
+    return {
+        "strategy_id": name,
+        "display_name": name,
+        "family": "信号策略",
+        "state": "BACKTESTED" if no_data else "PAPER_TRADING",
+        "state_reason": (XSS + " state") if xss else "有回测结果，尚未做样本外验证",
+        "state_evidence": {},
+        "sample": {},
+        "gates": gates,
+        "gate_summary": {},
+        "score": {
+            "total": total,
+            "coverage": coverage,
+            "coverage_group": group,
+            "rank": rank,
+            "dimensions": dims,
+        },
+        "win_rates": win_rates,
+        "risk": risk,
+        "oos": oos,
+        "dead_factors": {},
+        "caveats": ([XSS + " caveat"] if xss else []),
+    }
+
+
+def _research_payload():
+    # 故意打乱输入顺序，验证渲染层按 「覆盖组（高→中→低）→ 组内 rank」 排。
+    strategies = [
+        _build_strategy("低覆盖甲", "低覆盖", 2, 40.0, 0.20),
+        _build_strategy("中覆盖甲", "中覆盖", 2, 70.0, 0.55),
+        _build_strategy("高覆盖乙", "高覆盖", 2, 80.0, 0.72, xss=True),
+        _build_strategy("零覆盖丙", "低覆盖", 1, None, 0.0, no_data=True),
+        _build_strategy("中覆盖乙", "中覆盖", 1, 60.0, 0.52),
+        _build_strategy("高覆盖甲", "高覆盖", 1, 92.5, 0.75, reverse_gates=True),
+    ]
+    return {
+        "schema_version": "1.0",
+        "as_of_date": "2026-12-24",
+        "data_through": "2026-12-23",
+        "dataset_version": "sha256:aaa",
+        "code_version": "abc123",
+        "config_version": "v1",
+        "benchmark": {"name": "沪深300"},
+        "oos_split": {
+            "dev": {"from": "2025-01-01", "to": "2026-01-01"},
+            "holdout": {"from": "2026-01-02", "to": "2026-06-01"},
+            "embargo_days": 10,
+            "caveat": "切分注意 " + XSS,
+        },
+        "max_possible_coverage": 0.7333,
+        "data_warnings": [{"date": "2026-12-23", "issue": "行情不完整 " + XSS}],
+        "strategies": strategies,
+    }
+
+
+_DOM_HARNESS = textwrap.dedent(
+    r'''
+    import { readFileSync } from 'node:fs';
+    import { pathToFileURL } from 'node:url';
+
+    const [payloadPath, mode, jsPath] = process.argv.slice(2);
+    const ids = ['research-meta', 'research-warnings', 'research-overview',
+                 'research-gates', 'research-metrics', 'research-oos'];
+
+    function makeEl(id) {
+      return {
+        id,
+        innerHTML: '',
+        hidden: false,
+        textContent: '',
+        _buttons: new Map(),
+        querySelectorAll(sel) {
+          if (sel !== '[data-dim]') return [];
+          const buttons = [];
+          const re = /<button[^>]*data-dim="([^"]+)"[^>]*>/g;
+          let m;
+          while ((m = re.exec(this.innerHTML)) !== null) {
+            if (this._buttons.has(m[1])) {
+              buttons.push(this._buttons.get(m[1]));
+              continue;
+            }
+            const tag = m[0];
+            const attr = (name) => {
+              const hit = tag.match(new RegExp(name + '="([^"]*)"'));
+              return hit ? hit[1] : null;
+            };
+            const btn = {
+              dataset: { dim: m[1] },
+              attrs: {},
+              textContent: '展开',
+              setAttribute(k, v) { this.attrs[k] = String(v); },
+              getAttribute(k) { return this.attrs[k]; },
+              addEventListener(type, fn) { if (type === 'click') this.onclick = fn; },
+              click() { if (this.onclick) this.onclick(); },
+            };
+            btn.attrs['aria-expanded'] = attr('aria-expanded');
+            btn.attrs['aria-controls'] = attr('aria-controls');
+            this._buttons.set(m[1], btn);
+            buttons.push(btn);
+          }
+          return buttons;
+        },
+      };
+    }
+
+    const els = Object.fromEntries(ids.map((id) => [id, makeEl(id)]));
+    const dyn = {};
+    globalThis.document = {
+      getElementById(id) {
+        if (els[id]) return els[id];
+        if (!dyn[id]) {
+          dyn[id] = makeEl(id);
+          if (id.startsWith('dim-')) dyn[id].hidden = true;
+        }
+        return dyn[id];
+      },
+    };
+    globalThis.window = { DATA_PREFIX: '' };
+    globalThis.fetch = async () => {
+      if (mode === 'error') throw new Error('boom ' + '<img src=x onerror=alert(1)>');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => JSON.parse(readFileSync(payloadPath, 'utf8')),
+      };
+    };
+
+    await import(pathToFileURL(jsPath).href);
+    const done = () => mode === 'error'
+      ? els['research-overview'].innerHTML.includes('加载失败')
+      : els['research-oos'].innerHTML.length > 0;
+    for (let i = 0; i < 200 && !done(); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+
+    let click = null;
+    if (mode === 'ok') {
+      const buttons = els['research-gates'].querySelectorAll('[data-dim]');
+      if (buttons.length) {
+        const btn = buttons[0];
+        const before = btn.getAttribute('aria-expanded');
+        const row = document.getElementById('dim-' + btn.dataset.dim);
+        const hiddenBefore = row.hidden;
+        btn.click();
+        click = {
+          dim: btn.dataset.dim,
+          ariaBefore: before,
+          ariaAfter: btn.getAttribute('aria-expanded'),
+          hiddenBefore,
+          hiddenAfter: row.hidden,
+          textAfter: btn.textContent,
+        };
+      }
+    }
+
+    process.stdout.write(JSON.stringify({
+      containers: Object.fromEntries(ids.map((id) => [id, els[id].innerHTML])),
+      click,
+    }));
+    '''
+)
+
+
+def _run_research_dom(tmp_path, payload=None, mode="ok"):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("环境没有 node，跳过 research.js 假 DOM 渲染测试")
+    harness = tmp_path / "research_dom_harness.mjs"
+    harness.write_text(_DOM_HARNESS, encoding="utf-8")
+    payload_path = tmp_path / "research.json"
+    if payload is not None:
+        payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    result = subprocess.run(
+        [node, str(harness), str(payload_path), mode,
+         str(ROOT / "static" / "js" / "research.js")],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, f"node 假 DOM 渲染失败：\n{result.stderr}"
+    return json.loads(result.stdout)
+
+
+@pytest.fixture(scope="module")
+def research_dom(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("research_dom")
+    return _run_research_dom(tmp, _research_payload())
+
+
+EXPECTED_ORDER = ["高覆盖甲", "高覆盖乙", "中覆盖乙", "中覆盖甲", "零覆盖丙", "低覆盖甲"]
+
+
+def test_research_js_syntax_check_runs_node():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("环境没有 node")
+    result = subprocess.run(
+        [node, "--check", str(ROOT / "static" / "js" / "research.js")],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_research_js_dom_escapes_free_text(research_dom):
+    html = "\n".join(research_dom["containers"].values())
+    assert "<img" not in html, "自由文本没有转义就进了 innerHTML"
+    assert "&lt;img" in html
+    assert "onerror=alert(1)" in html
+
+
+def test_research_js_dom_sorts_by_coverage_group_then_rank(research_dom):
+    for cid in ("research-gates", "research-metrics", "research-oos"):
+        html = research_dom["containers"][cid]
+        positions = [html.index(name) for name in EXPECTED_ORDER]
+        assert positions == sorted(positions), f"{cid} 没有按 覆盖组→组内 rank 排序"
+    overview = research_dom["containers"]["research-overview"]
+    assert overview.index("高覆盖组") < overview.index("中覆盖组") < overview.index("低覆盖组")
+    positions = [overview.index(name) for name in EXPECTED_ORDER]
+    assert positions == sorted(positions)
+
+
+def test_research_js_dom_unavailable_cells_always_have_reason(research_dom):
+    metrics = research_dom["containers"]["research-metrics"]
+    row = next(chunk for chunk in metrics.split("<tr>") if "零覆盖丙" in chunk)
+    assert row.count('class="unavailable"') == 15
+    assert row.count("unavailable__reason") == 15
+    assert "无样本外结果" in row
+
+    oos = research_dom["containers"]["research-oos"]
+    row = next(chunk for chunk in oos.split("<tr>") if "零覆盖丙" in chunk)
+    cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+    assert len(cells) == 7
+    for cell in cells[3:7]:
+        assert "unavailable__reason" in cell, cell
+    assert "无样本外结果" in cells[3]
+    # 统一 helper 不应再产出没有原因的裸「不可得」
+    all_html = "\n".join(research_dom["containers"].values())
+    assert '<span class="unavailable">不可得</span>' not in all_html
+
+
+def test_research_js_dom_zero_coverage_is_not_zero_score(research_dom):
+    overview = research_dom["containers"]["research-overview"]
+    card = next(chunk for chunk in overview.split('<div class="strategy-card">')
+                if "零覆盖丙" in chunk)
+    assert "strategy-card__score\">0" not in card
+    assert "0 分" not in card
+    assert "覆盖度为 0" in card
+    assert "unavailable__reason" in card
+
+    gates = research_dom["containers"]["research-gates"]
+    start = gates.index('<td class="name">零覆盖丙</td>')
+    row = gates[gates.rfind("<tr>", 0, start):gates.index("</tr>", start)]
+    assert "覆盖度为 0" in row
+    assert "不可得" in row
+
+
+def test_research_js_dom_gate_headers_and_marks(research_dom):
+    gates = research_dom["containers"]["research-gates"]
+    for label in ("数据质量与时点", "样本外有经济意义", "不依赖单一年份/个股",
+                  "参数扰动不翻转", "容量与换手可行", "无未解释异常"):
+        assert label in gates
+    assert ">data_q<" not in gates
+    for label in ("通过", "未通过", "部分不可得", "不可得"):
+        assert f'aria-label="{label}"' in gates
+
+    # 高覆盖甲的 gates 是乱序传入的 —— 必须按 g.id 查，不能按位置。
+    start = gates.index('<td class="name">高覆盖甲</td>')
+    row = gates[gates.rfind("<tr>", 0, start):gates.index("</tr>", start)]
+    labels = re.findall(r'class="gate-mark[^"]*"[^>]*aria-label="([^"]+)"', row)
+    assert labels == ["通过", "未通过", "部分不可得", "不可得", "通过", "部分不可得"]
+
+
+def test_research_js_dom_coverage_bar_uses_actual_coverage(research_dom):
+    overview = research_dom["containers"]["research-overview"]
+    card = next(chunk for chunk in overview.split('<div class="strategy-card">')
+                if "高覆盖甲" in chunk)
+    assert 'aria-label="覆盖率 75.0%"' in card
+    assert 'aria-label="覆盖率 100.0%"' not in card
+
+
+def test_research_js_dom_expand_updates_aria_expanded(research_dom):
+    click = research_dom["click"]
+    assert click is not None
+    assert click["ariaBefore"] == "false"
+    assert click["ariaAfter"] == "true"
+    assert click["hiddenBefore"] is True
+    assert click["hiddenAfter"] is False
+    assert click["textAfter"] == "收起"
+    gates = research_dom["containers"]["research-gates"]
+    assert 'aria-expanded="false"' in gates
+    assert 'aria-controls="dim-高覆盖甲"' in gates
+
+
+def test_research_js_dom_error_state_is_escaped(tmp_path):
+    rendered = _run_research_dom(tmp_path, mode="error")
+    html = rendered["containers"]["research-overview"]
+    assert "研究快照加载失败" in html
+    assert "<img" not in html
+    assert "&lt;img" in html

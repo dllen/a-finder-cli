@@ -94,10 +94,27 @@ def test_total_recomputable_from_dimensions(tmp_path):
     data = json.loads(out.read_text(encoding="utf-8"))
     for s in data["strategies"]:
         dims = s["score"]["dimensions"]
-        total = round(sum(d["weight"] * (d["score"] or 0.0) for d in dims), 1)
-        assert abs(total - s["score"]["total"]) < 0.15, s["display_name"]
         cov = round(sum(d["weight"] * d["coverage"] for d in dims), 4)
         assert abs(cov - s["score"]["coverage"]) < 0.01, s["display_name"]
+        if s["score"]["coverage"] == 0:
+            # coverage==0 时所有维度都不可得；0.0 只是 Σ(w×0) 的假总分，
+            # 必须输出 None（页面显示「不可得 + 原因」，不是「0 分」）。
+            assert s["score"]["total"] is None, s["display_name"]
+            continue
+        total = round(sum(d["weight"] * (d["score"] or 0.0) for d in dims), 1)
+        assert abs(total - s["score"]["total"]) < 0.15, s["display_name"]
+
+
+def test_zero_coverage_has_no_numeric_total(tmp_path):
+    """fixture 必须有 coverage==0 的策略，且其 total 是 None 而不是 0。"""
+    import generate_research
+    db = _seed(tmp_path)
+    out = tmp_path / "research.json"
+    generate_research.generate(str(db), str(out))
+    data = json.loads(out.read_text(encoding="utf-8"))
+    zero = [s for s in data["strategies"] if s["score"]["coverage"] == 0]
+    assert zero, "fixture 应至少包含一个 coverage==0 的策略"
+    assert all(s["score"]["total"] is None for s in zero)
 
 
 def test_bench_return_uses_same_holding_window():

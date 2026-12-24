@@ -453,7 +453,9 @@ def build_payload(db_path: str) -> dict:
                        "evidence": g.evidence} for g in gr.gates],
             "gate_summary": gr.summary(),
             "score": {
-                "total": sc["total"],
+                # coverage==0 ⇒ 所有维度都没有可用子项，total 只是 W×0 的假 0。
+                # 输出 None（页面渲染为「不可得 + 原因」），不能用 0 分冒充。
+                "total": None if sc["coverage"] == 0 else sc["total"],
                 "coverage": sc["coverage"],
                 "coverage_group": sc["coverage_group"],
                 "rank": sc.get("rank"),
