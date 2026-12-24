@@ -1290,3 +1290,85 @@ Layered modules (top-level flat modules + a few packages):
 - Bash output should go through `rtk` (see top-level RTK rules); e.g. `rtk git status`, `rtk pytest tests/`.
 - Known resolved errors live in `.learnings/ERRORS.md` (sync transient failures, `bash nounset` array expansion, `ruff` not installed, console-script missing). Check there before fixing seemingly novel failures — the fix pattern is usually already documented.
 - The Chinese design doc at `system-design.md` is aspirational product/market context, not implementation spec.
+
+# 策略研究页（2026-12-23，第一期）
+
+站点新增 `/research` 页：策略状态机、门槛+评分、5 类胜率、滚动样本外与分层。
+
+## 架构：research/ 纯函数内核 + 单一 JSON
+
+- `research/` 里**除 loader.py 外全部无 IO、无 Flask 依赖** ⇒ 单测不需要数据库。
+- `scripts/generate_research.py` 产出**唯一**的 `site/data/research.json`；
+  Flask `/research` 与静态站 `/research.html` **读同一份** ⇒ 不会漂移。
+  （反例：`app.py:356` 的 `/api/stats` 缺 kelly 字段，而 `export_json.py` 有
+  ⇒ 本地站与线上站显示不同。本设计从架构上消除这类问题。）
+- 研究快照是**策略级**产物（不是日更）：带 `as_of_date`（评估基准日）与
+  `data_through`（行情最新日）两个日期。
+
+## ⚠️ 四条红线
+
+1. **「超额」一律用真实沪深300（`sh000300`）**。
+   `ma_backtest.py` 原来用「全部 aligned_stocks 等权均值」当基准，实测与真实指数**方向相反**
+   （真实 -6.1% vs 等权 +20.4%）⇒ 所有超额结论都不可信。已换成 `index_prices` 表。
+2. **算不出来就 `null` + 原因**，禁止用 `0` 冒充（`0` 只表示「真的是 0」）。
+3. **门槛只有 `FAIL` 排除出排名**。PARTIAL / UNAVAILABLE 仍进排名但显式标注。
+   （曾误写成「只有 PASS 才进排名」⇒ 门槛 3/5 对所有策略 PARTIAL、
+   门槛 1 对基本面策略 PARTIAL ⇒ 整页一条都排不出来。）
+4. **覆盖度只反映「数据不可得」，不反映「数据被污染」**。
+   覆盖度上限 = 0.30 + 0.25×(2/3) + 0.20 + 0.15×0 + 0.10×(2/3) = **0.7333**
+   （概率校准整维度不可得；稳定性缺行业、换手成本容量缺容量）。
+
+## 样本外切分
+
+- 切分点 **2026-09-08**：`strategies/`、`candidate_rules.py`、`signal_rules.py`、
+  `market_data.py` 自那天起**零改动**（`git log` 实测）。
+- 开发期 2025-08-28 ~ 2026-08-24（**末 10 个交易日已 purge** ——
+  它们的 10 日持有窗口与准封存期重叠，会标签泄漏）；
+  准封存期 2026-09-08 ~ **2026-11-23**。
+- ⚠️ `as_of_date = 2026-11-23`（最后一个**有已判定样本**的日期），
+  **不是** `pick_outcomes.MAX(date)` = 2026-12-07 —— 那天的样本 `win=NULL`
+  （`MAX_HOLD=10` 要等未来 10 根 K 线）。
+- 两条 caveat 必须在页面上：① 期间配额被进化机制调整（`strategy_config` v1→v2）
+  ⇒ 策略级信号评估干净、**榜单级不干净**；
+  ② 基本面策略在准封存期仍用 2026-10-25 快照 ⇒ 样本外结论**降级标注**。
+
+## 关键文件
+
+- `research/{registry,loader,oos,metrics,gates,scoring,states,thresholds}.py` — 内核
+- `scripts/generate_research.py` — 产出 research.json + `research_snapshots`
+- `scripts/sync_index_prices.py` — 指数落库
+- `static/js/research.js` + `templates/research.html` + `static/css/research.css` — 页面
+- `tests/test_research_*.py` — 9 个测试文件
+
+## 已知不可得（一期不做，第二期前置）
+
+| 项 | 缺什么 |
+|---|---|
+| 概率校准（上游 §8） | 无预测模型 |
+| 行业分层 | 行业分类 0/331 |
+| 容量近似 | 无市值字段 |
+| 换手率 | 无调仓记录 |
+| 基本面时点验证 | `fundamentals` 无 `available_at`（单日快照） |
+
+## 状态徽章颜色
+
+`tokens.css` 的 `--color-state-*` **独立于涨跌色** ——
+`--color-up` 绑在 `--color-bad`（红）上，状态色不能复用。
+
+## 一期遗留 / follow-up
+
+以下为 review 记录，**已决定不在本期修**：
+
+- **daily-audit 的 briefing 归档风险**：`daily-audit.yml` 的 export 从 fresh checkout 出发（`data/briefing-input*.json` 被 gitignore），export 会删 `briefing.html` ⇒ 该 workflow 发布时可能丢掉整份简报数据（研究页的步骤本轮已补进 daily-audit）。
+- **`ma_backtest.py` 股票端仍按位置截断**（不是按日期）⇒ 298 只里只有约 1/3 的日期向量与全局交易日网格逐位一致（基准一侧已按日期对齐）；股票端日期对齐是更深的既有缺陷。
+- `ma_backtest.py` `benchmark_missing_days>0` 时 excess 是「全窗口策略 vs 有效日基准」的不同期间比较。
+- **Task 16 as-of**：`pick_outcomes.date <= as_of` 按 pick 日期截断，未按 `exit_date`（约 602 条 look-ahead）→ 该口径的注释要写明语义。
+- 门槛 `MIN_GATE_SAMPLES=100` 不足 ⇒ gate2/gate3 UNAVAILABLE → eligible 仍可能 True（「只有 FAIL 排除」的直接结果，需产品决定是否给「样本不足不可排名」加一档）。
+- gate3 `worst_year_excess` 用的 samples 含 `out`（embargo 带）样本（约 632）—— 与 docstring「dev+holdout」不完全一致，影响 ~1e-3、不改 gate 结果。
+- 「超额」两个口径：`oos.holdout.excess`（样本级，只对有样本日） vs `risk.annual_excess`（cohort 级含空仓期）—— 可能符号相反，页面需说明。
+- 设计 spec §10.2/§10.5 未实现项：可排序列、13 项风险指标全渲染（worst_year/cumulative 缺）、dev/holdout 对比条、样本数卡片、移动端 card 渲染、skeleton 加载态。
+- `dataset_version` 只看 shape（最新日+只数+行数+混口径天数）不看内容；空表语义不一致；`strategy_version` 恒为 "1.0.0"；`universe_version` 的来源（hs300_constituents）与 `build_market_from_db` 优先用 hs300_metadata 可能有差。
+- `recovery_days` 用哨兵（未恢复 = len(series)）进入评分（输出 `drawdown_recovery_days: null` + `recovery_status: "未恢复"`）；`annual_vol` 已算，`worst_year`/累计收益仍缺。
+- 状态机：`SUSPENDED` 语义比设计宽（任何 data_anomaly 即 SUSPENDED）；`promotion_win_rate` 用的是 dev 期胜率（启发式）；`_PRIORITY` 是死代码。
+- 门槛 `data_quality_ok` 已由 holdout 窗口推导；`anomaly` 仍恒 False（无自动判定）。
+- 灯色对比度：state badge 已过 AA；`gate-mark` / `strategy-card__caveat` 的 light 前景色仍可能不到 4.5:1（pre-existing，未修）。
