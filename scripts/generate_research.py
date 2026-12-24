@@ -458,7 +458,9 @@ def build_payload(db_path: str) -> dict:
                 "total": None if sc["coverage"] == 0 else sc["total"],
                 "coverage": sc["coverage"],
                 "coverage_group": sc["coverage_group"],
-                "rank": sc.get("rank"),
+                # coverage==0 的策略没有有效总分；按 0 分算出的组内排名同样
+                # 是伪排名（页面会显示「不可得」却还挂着「排名 1」）⇒ None。
+                "rank": None if sc["coverage"] == 0 else sc.get("rank"),
                 "dimensions": sc["dimensions"],
             },
             "win_rates": {

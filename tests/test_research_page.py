@@ -570,3 +570,95 @@ def test_research_js_dom_error_state_is_escaped(tmp_path):
     assert "研究快照加载失败" in html
     assert "<img" not in html
     assert "&lt;img" in html
+
+
+def test_flask_has_research_route(tmp_path):
+    """有 /research 页面路由（不是只有导航链接）。"""
+    from app import create_app
+
+    app = create_app(db_path=str(tmp_path / "hs300.db"))
+    resp = app.test_client().get("/research")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+    assert "策略研究" in html
+    assert "js/research.js" in html
+    assert 'aria-current="page"' in html
+    assert '"/research"' in (ROOT / "app.py").read_text(encoding="utf-8")
+
+
+def test_research_api_reads_site_snapshot(tmp_path, monkeypatch):
+    """Flask API 与静态站读同一份 site/data/research.json。"""
+    import app as app_module
+
+    (tmp_path / "site" / "data").mkdir(parents=True)
+    payload = {"schema_version": "1.0", "as_of_date": "2026-12-24", "strategies": []}
+    (tmp_path / "site" / "data" / "research.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    app = app_module.create_app(db_path=str(tmp_path / "hs300.db"))
+    resp = app.test_client().get("/api/research")
+    assert resp.status_code == 200
+    assert resp.get_json() == payload
+
+
+def test_research_api_missing_snapshot_returns_404_with_hint(tmp_path, monkeypatch):
+    """快照没生成时 404 + 明确提示，不返回空壳。"""
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "__file__", str(tmp_path / "app.py"))
+    monkeypatch.chdir(tmp_path)
+    app = app_module.create_app(db_path=str(tmp_path / "hs300.db"))
+    resp = app.test_client().get("/api/research")
+    assert resp.status_code == 404
+    error = resp.get_json()["error"]
+    assert "研究快照未生成" in error
+    assert "generate_research.py" in error
+
+
+def test_export_writes_research_html():
+    src = (ROOT / "export_json.py").read_text(encoding="utf-8")
+    assert "research.html" in src
+
+
+def test_cache_bust_applies_to_double_quoted_import():
+    from export_json import _cache_bust
+
+    html = '<script type="module" src="static/js/briefing.js"></script>'
+    out = _cache_bust(html, "abc123")
+    assert 'static/js/briefing.js?v=abc123' in out
+
+
+def test_cache_bust_applies_to_single_quoted_import():
+    from export_json import _cache_bust
+
+    html = "<script type='module' src='static/js/picks.js'></script>"
+    out = _cache_bust(html, "abc123")
+    assert "static/js/picks.js?v=abc123" in out
+
+
+def test_research_js_dom_null_rank_renders_dash(tmp_path):
+    """coverage==0 的 rank 现在是 null；页面不能把它显示成 "null"。"""
+    payload = json.loads(json.dumps(_research_payload()))
+    zero = next(s for s in payload["strategies"]
+                if s["display_name"] == "零覆盖丙")
+    zero["score"]["rank"] = None
+    rendered = _run_research_dom(tmp_path, payload=payload)
+    overview = rendered["containers"]["research-overview"]
+    card = next(chunk for chunk in overview.split('<div class="strategy-card">')
+                if "零覆盖丙" in chunk)
+    assert "排名 —" in card
+    assert "排名 null" not in card
+
+
+def test_research_js_dom_zero_coverage_ignores_numeric_total(tmp_path):
+    """即使上游给了 0 分，coverage==0 也必须按不可得渲染（防御旧产物）。"""
+    payload = json.loads(json.dumps(_research_payload()))
+    zero = next(s for s in payload["strategies"]
+                if s["display_name"] == "零覆盖丙")
+    zero["score"]["total"] = 0.0
+    rendered = _run_research_dom(tmp_path, payload=payload)
+    overview = rendered["containers"]["research-overview"]
+    card = next(chunk for chunk in overview.split('<div class="strategy-card">')
+                if "零覆盖丙" in chunk)
+    assert "覆盖度为 0" in card
+    assert 'strategy-card__score">0' not in card

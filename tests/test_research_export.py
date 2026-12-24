@@ -473,3 +473,74 @@ def test_data_quality_gate_fails_on_empty_holdout_window(tmp_path, monkeypatch):
     s = payload["strategies"][0]
     g1 = next(g for g in s["gates"] if g["id"] == "data_quality")
     assert g1["result"] == "FAIL"
+
+
+def test_zero_coverage_has_no_rank(tmp_path):
+    """coverage==0 的策略总分为 None，也不该显示一个按 0 分算出来的排名。"""
+    import generate_research
+
+    db = _seed(tmp_path)
+    out = tmp_path / "research.json"
+    generate_research.generate(str(db), str(out))
+    data = json.loads(out.read_text(encoding="utf-8"))
+    zero = [s for s in data["strategies"] if s["score"]["coverage"] == 0]
+    assert zero
+    assert all(s["score"]["rank"] is None for s in zero)
+    nonzero = [s for s in data["strategies"] if s["score"]["coverage"] > 0]
+    assert nonzero
+    assert all(isinstance(s["score"]["rank"], int) for s in nonzero)
+
+
+def _make_export_db(tmp_path):
+    from db_repository import open_db
+
+    db = tmp_path / "export.db"
+    open_db(str(db)).close()
+    return db
+
+
+def test_export_copies_research_json_and_renders_html(tmp_path, monkeypatch):
+    import export_json
+
+    db = _make_export_db(tmp_path)
+    snapshot = tmp_path / "source_research.json"
+    body = json.dumps({"schema_version": "1.0", "probe": "唯一一份"},
+                      ensure_ascii=False)
+    snapshot.write_text(body, encoding="utf-8")
+    monkeypatch.setattr(export_json, "RESEARCH_SOURCE", snapshot)
+    out = tmp_path / "site"
+
+    assert export_json.export(str(db), str(out)) == 0
+    assert (out / "data" / "research.json").read_text(encoding="utf-8") == body
+    html = (out / "research.html").read_text(encoding="utf-8")
+    assert "策略研究" in html
+    assert "static/js/research.js?v=" in html
+
+
+def test_export_handles_research_source_inside_output(tmp_path, monkeypatch):
+    """`--out site` 时源与目标是同一个文件 —— shutil.copy 必须不炸。"""
+    import export_json
+
+    db = _make_export_db(tmp_path)
+    out = tmp_path / "site"
+    data_dir = out / "data"
+    data_dir.mkdir(parents=True)
+    snapshot = data_dir / "research.json"
+    snapshot.write_text(json.dumps({"schema_version": "1.0"}), encoding="utf-8")
+    monkeypatch.setattr(export_json, "RESEARCH_SOURCE", snapshot)
+
+    assert export_json.export(str(db), str(out)) == 0
+    assert snapshot.exists()
+    assert (out / "research.html").exists()
+
+
+def test_export_cache_busts_double_quoted_js_import(tmp_path, monkeypatch):
+    """briefing.js 的 `from "./api.js"` 双引号 import 也要拿到 ?v=。"""
+    import export_json
+
+    db = _make_export_db(tmp_path)
+    monkeypatch.setattr(export_json, "RESEARCH_SOURCE", tmp_path / "missing.json")
+    out = tmp_path / "site"
+    assert export_json.export(str(db), str(out)) == 0
+    src = (out / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
+    assert 'from "./api.js?v=' in src

@@ -66,7 +66,11 @@ function totalReason(s) {
 
 function totalCell(s) {
   const sc = s.score || {};
-  if (sc.total === null || sc.total === undefined) return unavailable(totalReason(s));
+  // coverage==0 时 total 应为 null；旧产物/上游回归可能仍给 0.0 ⇒ 以覆盖率
+  // 兜底，绝不把「0 个维度可算」渲染成 0 分。
+  if (Number(sc.coverage) === 0 || sc.total === null || sc.total === undefined) {
+    return unavailable(totalReason(s));
+  }
   return num(sc.total, 1, totalReason(s));
 }
 
@@ -128,7 +132,8 @@ function renderOverview(data) {
     html += `<h3 class="research-group">${esc(g)}组</h3><div class="strategy-cards">`;
     list.forEach(s => {
       const sc = s.score || {};
-      const hasTotal = sc.total !== null && sc.total !== undefined;
+      const hasTotal = Number(sc.coverage) !== 0
+        && sc.total !== null && sc.total !== undefined;
       const suffix = hasTotal ? ' 分 · 覆盖 ' : ' · 覆盖 ';
       html += '<div class="strategy-card">' +
         `<div class="strategy-card__head"><span class="strategy-card__name">${esc(s.display_name)}</span>` +

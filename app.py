@@ -400,6 +400,29 @@ def create_app(db_path="hs300.db", top=10):
             app_mode="api", data_prefix="",
             year=_date.today().year)
 
+    @app.get("/research")
+    def research_page():
+        from datetime import date as _date
+        return render_template("research.html",
+            today=_date.today().isoformat(),
+            app_mode="api", data_prefix="",
+            year=_date.today().year)
+
+    @app.get("/api/research")
+    def research_api():
+        """研究快照。**与静态站读同一份 JSON** ⇒ 不会漂移。
+
+        产物由 scripts/generate_research.py 生成；本地没生成过时返回 404 + 明确提示，
+        不返回空壳（否则页面会显示「全部不可得」，看起来像数据坏了）。
+        """
+        for candidate in (Path("site/data/research.json"),
+                          Path(__file__).parent / "site" / "data" / "research.json"):
+            if candidate.exists():
+                return jsonify(json.loads(candidate.read_text(encoding="utf-8")))
+        return jsonify({
+            "error": "研究快照未生成。请运行：python3 scripts/generate_research.py"
+        }), 404
+
     @app.get("/api/briefing/input")
     def briefing_input():
         path = BRIEFING_DATA_DIR / "briefing-input.json"

@@ -40,6 +40,9 @@ from app import (
 )
 
 STATIC_CONFIG = "window.APP_MODE='static'; window.DATA_PREFIX='';"
+#: 研究快照的规范位置（scripts/generate_research.py 的默认输出）。
+#: export() 把它带进静态站；Flask 的 /api/research 也读同一份 ⇒ 不会漂移。
+RESEARCH_SOURCE = Path(__file__).parent / "site" / "data" / "research.json"
 
 
 def _static_version() -> str:
@@ -64,10 +67,13 @@ def _static_version() -> str:
 
 
 def _cache_bust(html: str, version: str) -> str:
-    """给 static/ 资源的 src/href 追加 ?v=<version> 缓存破坏参数。"""
+    """给 static/ 资源的 src/href 追加 ?v=<version> 缓存破坏参数。
+
+    两种引号（单引号 / 双引号）都覆盖 —— 只匹配一种会让另一半静默拿旧缓存。
+    """
     return re.sub(
-        r'(src|href)="(static/[^"]+)"',
-        rf'\1="\2?v={version}"',
+        r"""(src|href)=(["'])(static/[^"']+)\2""",
+        rf'\1=\2\3?v={version}\2',
         html,
     )
 
@@ -392,6 +398,12 @@ def export(db_path: str, out_dir: str) -> int:
                   ensure_ascii=False, default=str)
         _export_cb_data(conn, data_dir)
         _export_stats(conn, data_dir)
+        # 策略研究快照：单一 JSON，Flask 与静态站共读（spec §4.1）
+        if RESEARCH_SOURCE.exists():
+            research_dst = data_dir / "research.json"
+            # `--out site` 时源与目标是同一个文件；shutil.copy 会抛 SameFileError。
+            if RESEARCH_SOURCE.resolve() != research_dst.resolve():
+                shutil.copy(RESEARCH_SOURCE, research_dst)
     finally:
         conn.close()
 
@@ -426,6 +438,20 @@ def export(db_path: str, out_dir: str) -> int:
         if bp.exists():
             bp.unlink()
 
+    # 策略研究页（与 Flask /research 读同一份 data/research.json）
+    research_json = data_dir / "research.json"
+    if research_json.exists():
+        (out / "research.html").write_text(
+            _render_static_page("research.html",
+                today=_dt_class.now().strftime("%Y-%m-%d"),
+                year=_dt_class.now().year),
+            encoding="utf-8",
+        )
+    else:
+        rp = out / "research.html"
+        if rp.exists():
+            rp.unlink()
+
     # 404 回退到首页（Pages SPA 惯例），避免陈旧副本
     shutil.copy(out / "index.html", out / "404.html")
 
@@ -439,8 +465,8 @@ def export(db_path: str, out_dir: str) -> int:
     for f in (src_static / "js").glob("*.js"):
         src = f.read_text(encoding="utf-8")
         src = re.sub(
-            r"from\s+'(\./[^']+\.js)'",
-            rf"from '\1?v={version}'",
+            r"""from\s+(['"])(\./[^'"]+\.js)\1""",
+            lambda m: f"from {m.group(1)}{m.group(2)}?v={version}{m.group(1)}",
             src,
         )
         (dst_js / f.name).write_text(src, encoding="utf-8")
