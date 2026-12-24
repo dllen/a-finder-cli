@@ -1678,8 +1678,8 @@ def ratios_hash(ratios: Dict) -> str:
     与 ``shared_lib.strategy.params_hash`` 的 payload 同口径（只是截前 16 位
     并带 ``sha256:`` 前缀）。
     """
-    payload = json.dumps(ratios, sort_keys=True, default=str)
-    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    from shared_lib.strategy import params_hash
+    return "sha256:" + params_hash(ratios)[:16]
 
 
 def parameters_hash(conn: sqlite3.Connection) -> str:

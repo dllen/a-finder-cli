@@ -17,13 +17,6 @@ from typing import Dict, List, Sequence, Tuple
 from research import thresholds as T
 
 
-def purge_tail(dates: Sequence[str], embargo_days: int) -> List[str]:
-    """丢掉末 embargo_days 个日期。"""
-    if embargo_days <= 0:
-        return list(dates)
-    return list(dates)[:max(0, len(dates) - embargo_days)]
-
-
 def assign_period(date: str) -> str:
     """给单个日期打上 dev / holdout / out 标签。"""
     if T.DEV_FROM <= date <= T.DEV_TO:
@@ -31,19 +24,6 @@ def assign_period(date: str) -> str:
     if T.HOLDOUT_FROM <= date <= T.HOLDOUT_TO:
         return "holdout"
     return "out"
-
-
-def split_dates(dates: Sequence[str]) -> Tuple[List[str], List[str]]:
-    """按配置里的边界切分开发期 / 准封存期。边界外的日期两边都不进。"""
-    dev: List[str] = []
-    holdout: List[str] = []
-    for d in dates:
-        period = assign_period(d)
-        if period == "dev":
-            dev.append(d)
-        elif period == "holdout":
-            holdout.append(d)
-    return dev, holdout
 
 
 def _win_stats(group: Sequence[Dict]) -> Dict:

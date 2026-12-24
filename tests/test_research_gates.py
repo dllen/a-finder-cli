@@ -5,6 +5,11 @@ import pytest
 from research.gates import GATE_IDS, GateReport, GateResult, evaluate_gates
 
 
+def _gate(report, gid):
+    """按 id 取门槛（2026-12-24 删了 GateReport.by_id —— 只有测试在用）。"""
+    return next(g for g in report.gates if g.id == gid)
+
+
 def _ctx(**kw):
     base = {
         "fundamental_strategy": False,
@@ -34,27 +39,27 @@ def test_eligible_when_no_fail():
     assert not any(g.result == "FAIL" for g in res)
     for gid in ("data_quality", "oos_economic", "param_robustness",
                 "no_unexplained_anomaly"):
-        assert res.by_id(gid).result == "PASS"
-    assert res.by_id("no_single_dependency").result == "PARTIAL"
-    assert res.by_id("capacity_turnover").result == "PARTIAL"
+        assert _gate(res, gid).result == "PASS"
+    assert _gate(res, "no_single_dependency").result == "PARTIAL"
+    assert _gate(res, "capacity_turnover").result == "PARTIAL"
 
 
 def test_fail_disqualifies():
     res = evaluate_gates(_ctx(oos_excess=-0.01))
     assert res.eligible is False
-    assert res.by_id("oos_economic").result == "FAIL"
+    assert _gate(res, "oos_economic").result == "FAIL"
 
 
 def test_partial_does_not_disqualify():
     """行业不可得 ⇒ 门槛 3 是 PARTIAL —— 但**不能**把策略踢出排名。"""
     res = evaluate_gates(_ctx(capacity=None))
-    assert res.by_id("capacity_turnover").result == "PARTIAL"
+    assert _gate(res, "capacity_turnover").result == "PARTIAL"
     assert res.eligible is True
 
 
 def test_fundamental_strategy_gets_partial_data_quality():
     res = evaluate_gates(_ctx(fundamental_strategy=True))
-    g = res.by_id("data_quality")
+    g = _gate(res, "data_quality")
     assert g.result == "PARTIAL"
     assert g.reason and g.needs
     assert res.eligible is True
@@ -62,7 +67,7 @@ def test_fundamental_strategy_gets_partial_data_quality():
 
 def test_unavailable_subitem_yields_partial():
     res = evaluate_gates(_ctx(capacity=None))
-    g = res.by_id("capacity_turnover")
+    g = _gate(res, "capacity_turnover")
     assert g.unavailable_sub == ["容量"]
 
 
@@ -98,7 +103,7 @@ def test_partial_and_unavailable_carry_reason():
 )
 def test_unavailable_gate_does_not_disqualify(kwargs, gate_id):
     res = evaluate_gates(_ctx(**kwargs))
-    g = res.by_id(gate_id)
+    g = _gate(res, gate_id)
     assert g.result == "UNAVAILABLE"
     assert g.reason and g.needs
     assert res.eligible is True
@@ -117,13 +122,13 @@ def test_unavailable_gate_does_not_disqualify(kwargs, gate_id):
 )
 def test_fail_on_each_gate_disqualifies(kwargs, gate_id):
     res = evaluate_gates(_ctx(**kwargs))
-    assert res.by_id(gate_id).result == "FAIL"
+    assert _gate(res, gate_id).result == "FAIL"
     assert res.eligible is False
 
 
 def test_capacity_turnover_passes_with_capacity():
     res = evaluate_gates(_ctx(capacity=1e8))
-    assert res.by_id("capacity_turnover").result == "PASS"
+    assert _gate(res, "capacity_turnover").result == "PASS"
     assert res.eligible is True
 
 
@@ -135,11 +140,6 @@ def test_summary_counts_and_eligible():
     mixed = evaluate_gates(_ctx(anomaly=True, turnover=None, param_robust=False))
     assert mixed.summary() == {"pass": 2, "fail": 2, "partial": 1,
                                "unavailable": 1, "eligible": False}
-
-
-def test_by_id_unknown_gate_raises_key_error():
-    with pytest.raises(KeyError):
-        evaluate_gates(_ctx()).by_id("not_a_gate")
 
 
 def test_empty_ctx_is_all_unavailable_without_raising():
@@ -175,7 +175,7 @@ def test_missing_key_expected_state(missing_key, gate_id, expected):
     ctx.pop(missing_key)
     res = evaluate_gates(ctx)
     assert len(res.gates) == 6
-    g = res.by_id(gate_id)
+    g = _gate(res, gate_id)
     assert g.result == expected
     if expected == "UNAVAILABLE":
         assert g.reason and g.needs
@@ -194,7 +194,7 @@ def test_empty_or_incomplete_report_is_not_eligible():
 
 
 def test_param_robustness_evidence_is_neutral():
-    g = evaluate_gates(_ctx()).by_id("param_robustness")
+    g = _gate(evaluate_gates(_ctx()), "param_robustness")
     assert g.evidence == {"param_robust": True}
-    failed = evaluate_gates(_ctx(param_robust=False)).by_id("param_robustness")
+    failed = _gate(evaluate_gates(_ctx(param_robust=False)), "param_robustness")
     assert "±20%" not in failed.reason

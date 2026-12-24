@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from research.registry import STRATEGIES, factor_sets, normalize, resolve
+from research.registry import STRATEGIES, normalize, resolve
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -152,8 +152,15 @@ def test_zero_output_strategies_are_registered():
 
 
 def test_factor_sets_cover_configured_multi_factors():
-    """factor_sets 只覆盖有 FactorConfig 的多因子策略（林园是 Runner，无 FactorConfig）。"""
-    fs = factor_sets()
+    """factor_sets 只覆盖有 FactorConfig 的多因子策略（林园是 Runner，无 FactorConfig）。
+
+    2026-12-24：factor_sets 已从 research/ 内核挪到 scripts/generate_research.py
+    （kernel 不反向 import strategies.*）。
+    """
+    import sys
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import generate_research
+    fs = generate_research.factor_sets()
     assert "dividend_lowvol_defensive" in fs and fs["dividend_lowvol_defensive"]
     assert "pharma_quality_value" in fs and fs["pharma_quality_value"]
 

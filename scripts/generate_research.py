@@ -28,15 +28,44 @@ from research.loader import load_all          # noqa: E402
 from research.metrics import (annualized_return, calmar, max_drawdown,  # noqa: E402
                               drawdown_recovery, portfolio_excess_rate,
                               portfolio_positive_rate, sharpe, sortino,
-                              stock_positive_rate)
+                              stock_excess_rate, stock_positive_rate)
 from research.oos import assign_period, by_regime, by_year  # noqa: E402
 from research.factors import dead_weight_share       # noqa: E402
-from research.registry import STRATEGIES, factor_sets, resolve  # noqa: E402
+from research.registry import STRATEGIES, resolve  # noqa: E402
 from research.scoring import score_all        # noqa: E402
 from research.states import derive_state      # noqa: E402
 
 SCHEMA_VERSION = "1.0"
 BENCHMARK_ID = "sh000300"
+
+
+def factor_sets() -> Dict[str, list]:
+    """多因子策略 id → 其 FactorConfig 列表。
+
+    用于**常量（死）因子检测** —— 见 research/factors.py。
+    ⚠️ 必须用策略自己的 FactorConfig（含真实的 weight 与 get_value），
+    不能自己另列一份因子名单 —— 那会与代码漂移。
+
+    ⚠️ 只覆盖 **2 个**多因子策略：「林园多因子」没有 FactorConfig ——
+    `MULTI_FACTOR_STRATEGIES` 里的 `linyuan` 是 LinYuanRunner（规则选股器），
+    不是因子列表，天然没有死因子可检。
+    只捕 ImportError（模块不存在/未安装）；语法错误等其他异常直接抛出，
+    不静默吞掉。
+    """
+    out: Dict[str, list] = {}
+    try:
+        from strategies.dividend_multi_factor import DIVIDEND_FACTORS
+    except ImportError:
+        pass
+    else:
+        out["dividend_lowvol_defensive"] = DIVIDEND_FACTORS
+    try:
+        from strategies.pharma_multi_factor import PHARMA_FACTORS
+    except ImportError:
+        pass
+    else:
+        out["pharma_quality_value"] = PHARMA_FACTORS
+    return out
 
 
 HOLDING_DAYS = 10                       # = T.EMBARGO_DAYS = evolution/labeling.MAX_HOLD
@@ -144,18 +173,22 @@ def _periods(samples, close_by_date, holdout_calendar):
 
 
 def _stock_excess(samples, close_by_date):
-    """股票超额胜率：outcome_pct > 同持有期指数收益 的比例。"""
-    wins = total = 0
-    for s in samples:
+    """股票超额胜率：outcome_pct > 同持有期指数收益 的比例（复用 metrics 实现）。
+
+    同一天的不同样本可能有不同的 exit_date（基准窗口不同）⇒ 用样本序号做 key，
+    不能按日期直接映射。
+    """
+    rows, bench = [], {}
+    for i, s in enumerate(samples):
         if s.outcome_pct is None:
             continue
         b = _bench_return(close_by_date, s.date, s.exit_date)
         if b is None:
             continue
-        total += 1
-        if s.outcome_pct > b:
-            wins += 1
-    return round(wins / total, 4) if total else None
+        key = str(i)
+        rows.append({"date": key, "outcome_pct": s.outcome_pct})
+        bench[key] = b
+    return stock_excess_rate(rows, bench)
 
 
 def _mean_excess(samples, close_by_date):

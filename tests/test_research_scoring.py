@@ -75,12 +75,12 @@ def test_percentile_ranks_skips_none():
 
 
 def test_score_one_weights_sum_to_one():
-    res = score_one(_metrics(), _ranks("s1"), "s1")
+    res = score_one(_ranks("s1"), "s1")
     assert sum(d["weight"] for d in res["dimensions"]) == pytest.approx(1.0)
 
 
 def test_no_ranks_at_all_yields_zero_total():
-    res = score_one(_metrics(), {}, "s1")
+    res = score_one({}, "s1")
     assert res["total"] == 0.0
     assert res["coverage"] == 0.0
     assert all(d["score"] is None for d in res["dimensions"])
@@ -88,10 +88,10 @@ def test_no_ranks_at_all_yields_zero_total():
 
 def test_unavailable_dimension_contributes_zero_not_renormalized():
     """反重归一化锁：缺一个整维度 ⇒ 总分必须严格 **<** 完整的（不能摊权重）。"""
-    full = score_one(_metrics(), _ranks("s1", 80.0), "s1")
+    full = score_one(_ranks("s1", 80.0), "s1")
     sparse_ranks = {k: v for k, v in _ranks("s1", 80.0).items()
                     if k not in ("oos_excess", "oos_sharpe")}
-    missing = score_one(_metrics(), sparse_ranks, "s1")
+    missing = score_one(sparse_ranks, "s1")
     assert missing["total"] < full["total"]
     assert missing["coverage"] < full["coverage"]
     # 缺维度只是拿 0 分，权重表本身不变
@@ -100,17 +100,17 @@ def test_unavailable_dimension_contributes_zero_not_renormalized():
 
 def test_always_unavailable_subitems_ignored_even_if_ranked():
     """恒不可得子项：就算 ranks 里有值，也必须置 None。"""
-    base = score_one(_metrics(), _ranks("s1", 80.0), "s1")
+    base = score_one(_ranks("s1", 80.0), "s1")
     polluted = _ranks("s1", 80.0)
     for name in ("industry_win_rate", "capacity", "brier", "log_loss"):
         polluted[name] = {"s1": 100.0}
-    out = score_one(_metrics(), polluted, "s1")
+    out = score_one(polluted, "s1")
     assert out["total"] == pytest.approx(base["total"])
     assert out["coverage"] == pytest.approx(base["coverage"])
 
 
 def test_calibration_dimension_is_unavailable_with_reason():
-    res = score_one(_metrics(), _ranks("s1"), "s1")
+    res = score_one(_ranks("s1"), "s1")
     cal = [d for d in res["dimensions"] if d["id"] == "calibration"][0]
     assert cal["score"] is None
     assert cal["coverage"] == 0.0
@@ -119,7 +119,7 @@ def test_calibration_dimension_is_unavailable_with_reason():
 
 def test_stability_covers_two_of_three_subitems():
     """稳定性有 3 个子项：年份 / 行业分层 / 市场状态。行业不可得 ⇒ 2/3。"""
-    res = score_one(_metrics(), _ranks("s1"), "s1")
+    res = score_one(_ranks("s1"), "s1")
     stab = [d for d in res["dimensions"] if d["id"] == "stability"][0]
     assert stab["coverage"] == pytest.approx(2 / 3, abs=1e-3)
     assert "行业分层" in stab["unavailable_sub"]
@@ -129,7 +129,7 @@ def test_stability_covers_two_of_three_subitems():
 
 def test_turnover_cost_capacity_covers_two_of_three():
     """换手 / 成本 / 容量 —— 容量不可得（无市值）⇒ 2/3。"""
-    res = score_one(_metrics(), _ranks("s1"), "s1")
+    res = score_one(_ranks("s1"), "s1")
     dim = [d for d in res["dimensions"] if d["id"] == "turnover_cost_capacity"][0]
     assert dim["coverage"] == pytest.approx(2 / 3, abs=1e-3)
     assert "容量" in dim["unavailable_sub"]
@@ -137,7 +137,7 @@ def test_turnover_cost_capacity_covers_two_of_three():
 
 def test_coverage_max_is_0_7333():
     """概率校准整维度不可得 + 稳定性缺行业 + 换手成本容量缺容量。"""
-    res = score_one(_metrics(), _ranks("s1"), "s1")
+    res = score_one(_ranks("s1"), "s1")
     assert res["coverage"] == pytest.approx(T.MAX_POSSIBLE_COVERAGE, abs=1e-3)
 
 

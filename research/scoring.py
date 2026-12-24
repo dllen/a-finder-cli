@@ -128,12 +128,12 @@ def _subitem_values(dim: str, ranks: Dict[str, Dict[str, float]],
     return out
 
 
-def score_one(metrics: Dict, ranks: Dict[str, Dict[str, float]], sid: str) -> Dict:
+def score_one(ranks: Dict[str, Dict[str, float]], sid: str) -> Dict:
     """给单个策略打分。
 
-    metrics 是该策略的原始指标字典（保留为契约参数 —— 分值只吃 ranks，
-    原始值经 `percentile_ranks` 归一后才进入评分）；ranks 是
-    「子项名 → {策略id: 百分位}」；sid 是该策略的 id。
+    分值只吃 ranks（原始值经 `percentile_ranks` 归一后才进入评分）；
+    ranks 是「子项名 → {策略id: 百分位}」；sid 是该策略的 id。
+    （2026-12-24：删掉了从不读取的 metrics 参数。）
     """
     dimensions: List[Dict] = []
     total = 0.0
@@ -199,7 +199,7 @@ def score_all(metrics_by_sid: Dict[str, Dict],
     ranks = {name: percentile_ranks(vals) for name, vals in raw_by_subitem.items()}
     out = {}
     for sid, metrics in metrics_by_sid.items():
-        res = score_one(metrics, ranks, sid)
+        res = score_one(ranks, sid)
         res["coverage_group"] = coverage_group(res["coverage"])
         out[sid] = res
     # 分组内排名：不同覆盖度的总分不可直接比；coverage==0 没有有效总分

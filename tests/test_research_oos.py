@@ -4,31 +4,11 @@ from datetime import date, timedelta
 import pytest
 
 from research import thresholds as T
-from research.oos import (assign_period, by_regime, by_year, purge_tail,
-                          split_dates)
+from research.oos import assign_period, by_regime, by_year
 
 
 def _shift(iso: str, days: int) -> str:
     return (date.fromisoformat(iso) + timedelta(days=days)).isoformat()
-
-
-def test_split_dates_uses_configured_boundaries():
-    # 早于 DEV_FROM / 晚于 HOLDOUT_TO 的日期都不在两个区间里
-    dev, holdout = split_dates([_shift(T.DEV_FROM, -1), _shift(T.HOLDOUT_TO, 1)])
-    assert dev == []
-    assert holdout == []
-
-
-def test_split_dates_partitions_matching_dates():
-    dates = [T.DEV_FROM, T.DEV_TO, T.HOLDOUT_FROM, T.HOLDOUT_TO,
-             _shift(T.DEV_FROM, -1), _shift(T.DEV_TO, 1),
-             _shift(T.HOLDOUT_TO, 1)]
-    dev, holdout = split_dates(dates)
-    assert dev == [T.DEV_FROM, T.DEV_TO]
-    assert holdout == [T.HOLDOUT_FROM, T.HOLDOUT_TO]
-    # 中间空隙（DEV_TO < d < HOLDOUT_FROM）既不在 dev 也不在 holdout
-    mid = split_dates([_shift(T.DEV_TO, 1)])
-    assert mid == ([], [])
 
 
 @pytest.mark.parametrize(
@@ -46,17 +26,6 @@ def test_split_dates_partitions_matching_dates():
 )
 def test_period_at_configured_boundaries(period, day):
     assert assign_period(day) == period
-    dev, holdout = split_dates([day])
-    assert dev == ([day] if period == "dev" else [])
-    assert holdout == ([day] if period == "holdout" else [])
-
-
-def test_purge_tail_drops_last_n():
-    assert purge_tail(["a", "b", "c", "d"], 2) == ["a", "b"]
-
-
-def test_purge_tail_zero_keeps_all():
-    assert purge_tail(["a", "b"], 0) == ["a", "b"]
 
 
 def test_by_year_groups_counts_and_win_rate():

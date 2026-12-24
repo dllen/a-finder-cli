@@ -50,11 +50,6 @@ class GateReport:
         """测试与调用方按 ``for g in report`` 遍历六项门槛。"""
         return iter(self.gates)
 
-    def by_id(self, gid: str) -> GateResult:
-        for g in self.gates:
-            if g.id == gid:
-                return g
-        raise KeyError(gid)
 
     @property
     def eligible(self) -> bool:
