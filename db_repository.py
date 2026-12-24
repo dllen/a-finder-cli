@@ -1,4 +1,5 @@
 import datetime as dt
+import hashlib
 import json
 import re
 import sqlite3
@@ -1613,3 +1614,70 @@ def get_judged_pick_samples(conn: sqlite3.Connection) -> List[Dict]:
     keys = ("date", "source", "code", "strategy", "kind", "score", "buy", "stop",
             "target", "outcome_pct", "win", "exit_reason")
     return [dict(zip(keys, r)) for r in rows]
+
+
+# ==== 选股溯源（research 页）：版本指纹 ====
+
+
+def universe_version(conn: sqlite3.Connection) -> str:
+    """股票池指纹：成分股 code 列表（排序后）的 sha256 前 16 位。
+
+    表缺失或没有成分股 ⇒ 返回 ""（表示「未知」），不伪造。
+    """
+    try:
+        codes = [r[0] for r in conn.execute(
+            "SELECT code FROM hs300_constituents ORDER BY code")]
+    except sqlite3.OperationalError:
+        codes = []
+    if not codes:
+        return ""
+    return "sha256:" + hashlib.sha256(",".join(codes).encode()).hexdigest()[:16]
+
+
+def dataset_version(conn: sqlite3.Connection) -> str:
+    """行情库指纹：最新日 + 覆盖只数 + 行数 + 复权口径混合天数。
+
+    复权口径的「空」按 ``none`` 计（``COALESCE(NULLIF(adj_basis,''),'none')``），
+    与 loader / get_adj_basis_breakdown 的口径一致 —— 否则 NULL 与 'none'
+    会被误判成「混口径」。
+    """
+    try:
+        row = conn.execute(
+            "SELECT MAX(trade_date), COUNT(DISTINCT code), COUNT(*) FROM daily_prices"
+        ).fetchone()
+        mixed = conn.execute(
+            "SELECT COUNT(*) FROM (SELECT trade_date FROM daily_prices "
+            "GROUP BY trade_date "
+            "HAVING COUNT(DISTINCT COALESCE(NULLIF(adj_basis, ''), 'none')) > 1)"
+        ).fetchone()[0]
+    except sqlite3.OperationalError:
+        return ""
+    parts = [str(x) for x in (row[0] if row else "", row[1] if row else 0,
+                               row[2] if row else 0, mixed)]
+    return "sha256:" + hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+def parameters_hash(conn: sqlite3.Connection) -> str:
+    """当前 champion 参数指纹：ratios_json 按 keys 排序后 sha256 前 16 位。
+
+    与 ``shared_lib.strategy.params_hash`` 的 json.dumps(sort_keys=True) 同口径
+    （只是截前 16 位并带 ``sha256:`` 前缀）。
+    表缺失 / 没有 champion / ratios_json 为空或坏 JSON ⇒ 返回 ""，不伪造。
+    """
+    try:
+        row = conn.execute(
+            "SELECT ratios_json FROM strategy_config WHERE status = 'champion' "
+            "ORDER BY version DESC LIMIT 1"
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return ""
+    if not row or not row[0]:
+        return ""
+    try:
+        ratios = json.loads(row[0])
+    except (TypeError, ValueError):
+        return ""
+    if ratios is None:
+        return ""
+    payload = json.dumps(ratios, sort_keys=True, default=str)
+    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]

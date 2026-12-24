@@ -5,7 +5,12 @@ import sys
 from typing import Callable, Dict, List, Optional
 
 from candidate_rules import ma_strategy_candidates, select_candidates_with_quota
-from db_repository import open_db
+from db_repository import (
+    dataset_version,
+    open_db,
+    parameters_hash,
+    universe_version,
+)
 from market_data import build_market_from_db
 from market_regime import RegimeType, detect_regime
 from signal_rules import detect_signals
@@ -297,8 +302,32 @@ def build_top_winrate_picks(stocks, boards: List[List[Dict]], top: int = 3,
     return picks
 
 
-def upsert_picks(conn, date: str, kind: str, picks: List[Dict]) -> int:
+# 选股溯源的静态版本标识（与 research 页的 research_snapshots / strategy_registry 对齐）。
+STRATEGY_VERSION = "1.0.0"
+BENCHMARK_ID = "sh000300"
+
+
+def pick_provenance(conn) -> Dict[str, str]:
+    """当前这次选股的 5 个溯源值（dataset / 策略 / 参数 / 股票池 / 基准）。"""
+    return {
+        "dataset_version": dataset_version(conn),
+        "strategy_version": STRATEGY_VERSION,
+        "parameters_hash": parameters_hash(conn),
+        "universe_version": universe_version(conn),
+        "benchmark_id": BENCHMARK_ID,
+    }
+
+
+def upsert_picks(conn, date: str, kind: str, picks: List[Dict],
+                 provenance: Optional[Dict] = None) -> int:
+    """写入某日某榜单。
+
+    provenance 可选：{"dataset_version","strategy_version","parameters_hash",
+                     "universe_version","benchmark_id"}。
+    ⚠️ 缺省时**留 NULL**，不伪造 —— 历史行没有溯源信息就是没有。
+    """
     now = dt.datetime.now().isoformat(timespec="seconds")
+    prov = provenance or {}
     rows = [
         (
             date,
@@ -312,13 +341,20 @@ def upsert_picks(conn, date: str, kind: str, picks: List[Dict]) -> int:
             p["target"],
             p["score"],
             now,
+            prov.get("dataset_version"),
+            prov.get("strategy_version"),
+            prov.get("parameters_hash"),
+            prov.get("universe_version"),
+            prov.get("benchmark_id"),
         )
         for p in picks
     ]
     conn.executemany(
         """
-        INSERT OR REPLACE INTO daily_picks (date, rank, kind, code, name, strategy, buy, stop, target, score, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO daily_picks
+          (date, rank, kind, code, name, strategy, buy, stop, target, score, updated_at,
+           dataset_version, strategy_version, parameters_hash, universe_version, benchmark_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         rows,
     )
@@ -404,11 +440,12 @@ def run_picks(db_path: str, top: int, do_sync: bool, trade_date: Optional[str] =
     signal_board = build_signal_strategy_picks(stocks, regime, top)
     multi_board = build_multi_factor_picks(stocks, date, top)
     winrate_board = build_top_winrate_picks(stocks, [signal_board, ma_board, buy_board])
-    winrate_count = upsert_picks(conn, date, "高胜率", winrate_board)
-    ma_count = upsert_picks(conn, date, "均线", ma_board)
-    buy_count = upsert_picks(conn, date, "买入信号", buy_board)
-    signal_count = upsert_picks(conn, date, "信号策略", signal_board)
-    multi_count = upsert_picks(conn, date, "多因子", multi_board)
+    provenance = pick_provenance(conn)
+    winrate_count = upsert_picks(conn, date, "高胜率", winrate_board, provenance=provenance)
+    ma_count = upsert_picks(conn, date, "均线", ma_board, provenance=provenance)
+    buy_count = upsert_picks(conn, date, "买入信号", buy_board, provenance=provenance)
+    signal_count = upsert_picks(conn, date, "信号策略", signal_board, provenance=provenance)
+    multi_count = upsert_picks(conn, date, "多因子", multi_board, provenance=provenance)
     report(100, f"完成：高胜率 {winrate_count} 条 / 均线 {ma_count} 条 / 买入信号 {buy_count} 条 / 信号策略 {signal_count} 条 / 多因子 {multi_count} 条")
     return {"date": date, "winrate": winrate_count, "ma": ma_count, "buy": buy_count, "signal": signal_count, "multi": multi_count}
 
@@ -440,6 +477,7 @@ def main() -> None:
             return
         passed_strategies = load_passed_strategies()
         conn = open_db(args.db)
+        provenance = pick_provenance(conn)
         for td in trade_dates:
             existing = conn.execute(
                 "SELECT COUNT(*) FROM daily_picks WHERE date = ?", (td,)
@@ -451,11 +489,16 @@ def main() -> None:
             if not row:
                 print(f"  {td}: 无行情数据，跳过")
                 continue
-            ma_count = upsert_picks(conn, td, "均线", build_ma_picks(stocks, args.top, passed_strategies))
-            buy_count = upsert_picks(conn, td, "买入信号", build_buy_picks(stocks, args.top))
+            ma_count = upsert_picks(conn, td, "均线", build_ma_picks(stocks, args.top, passed_strategies),
+                                    provenance=provenance)
+            buy_count = upsert_picks(conn, td, "买入信号", build_buy_picks(stocks, args.top),
+                                     provenance=provenance)
             regime = _detect_market_regime(stocks, conn, td)
-            signal_count = upsert_picks(conn, td, "信号策略", build_signal_strategy_picks(stocks, regime, args.top))
-            multi_count = upsert_picks(conn, td, "多因子", build_multi_factor_picks(stocks, td, args.top))
+            signal_count = upsert_picks(conn, td, "信号策略",
+                                        build_signal_strategy_picks(stocks, regime, args.top),
+                                        provenance=provenance)
+            multi_count = upsert_picks(conn, td, "多因子", build_multi_factor_picks(stocks, td, args.top),
+                                       provenance=provenance)
             print(f"  {td}: 均线 {ma_count} 条 / 买入信号 {buy_count} 条 / 信号策略 {signal_count} 条 / 多因子 {multi_count} 条")
         conn.close()
         return
