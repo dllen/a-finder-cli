@@ -4,11 +4,16 @@ import os
 import sys
 from typing import Callable, Dict, List, Optional
 
-from candidate_rules import ma_strategy_candidates, select_candidates_with_quota
+from candidate_rules import (
+    DEFAULT_STRATEGY_RATIOS,
+    ma_strategy_candidates,
+    select_candidates_with_quota,
+)
 from db_repository import (
     dataset_version,
     open_db,
     parameters_hash,
+    ratios_hash,
     universe_version,
 )
 from market_data import build_market_from_db
@@ -307,13 +312,36 @@ STRATEGY_VERSION = "1.0.0"
 BENCHMARK_ID = "sh000300"
 
 
-def pick_provenance(conn) -> Dict[str, str]:
-    """当前这次选股的 5 个溯源值（dataset / 策略 / 参数 / 股票池 / 基准）。"""
+def _effective_ma_ratios(passed_strategies, board_ratios=None) -> Dict:
+    """build_ma_picks 实际生效的 ratios（必须与它内部的分支完全一致）。
+
+    - passed_strategies 非空 → champion 的 board_ratios，没给就 merged_strategy_ratios
+    - passed_strategies 为空 → build_ma_picks 走 else 支路、不传 ratios ⇒
+      normalize_strategy_ratios(None) == DEFAULT_STRATEGY_RATIOS
+    """
+    if passed_strategies:
+        return board_ratios or merged_strategy_ratios(set(passed_strategies))
+    return DEFAULT_STRATEGY_RATIOS
+
+
+def pick_provenance(conn, ratios: Optional[Dict] = None) -> Dict[str, Optional[str]]:
+    """当前这次选股的 5 个溯源值（dataset / 策略 / 参数 / 股票池 / 基准）。
+
+    ⚠️ ``parameters_hash`` 的语义 = 「该次均线板**实际生效**的 ratios 指纹」
+    （其它榜不吃 ratios，但这一列是当次选股统一写的）：调用方应把实际传给
+    build_ma_picks / select_candidates_with_quota 的 ratios 传进来。
+    没给 ratios 时才退回 champion 配置的 ``parameters_hash(conn)``（默认行为）。
+    未知值写 None（落库 NULL），不写 ""。
+    """
+    if ratios is None:
+        params_hash = parameters_hash(conn)
+    else:
+        params_hash = ratios_hash(ratios)
     return {
-        "dataset_version": dataset_version(conn),
+        "dataset_version": dataset_version(conn) or None,
         "strategy_version": STRATEGY_VERSION,
-        "parameters_hash": parameters_hash(conn),
-        "universe_version": universe_version(conn),
+        "parameters_hash": params_hash or None,
+        "universe_version": universe_version(conn) or None,
         "benchmark_id": BENCHMARK_ID,
     }
 
@@ -440,7 +468,8 @@ def run_picks(db_path: str, top: int, do_sync: bool, trade_date: Optional[str] =
     signal_board = build_signal_strategy_picks(stocks, regime, top)
     multi_board = build_multi_factor_picks(stocks, date, top)
     winrate_board = build_top_winrate_picks(stocks, [signal_board, ma_board, buy_board])
-    provenance = pick_provenance(conn)
+    effective_ratios = _effective_ma_ratios(passed_strategies, board_ratios)
+    provenance = pick_provenance(conn, ratios=effective_ratios)
     winrate_count = upsert_picks(conn, date, "高胜率", winrate_board, provenance=provenance)
     ma_count = upsert_picks(conn, date, "均线", ma_board, provenance=provenance)
     buy_count = upsert_picks(conn, date, "买入信号", buy_board, provenance=provenance)
@@ -476,8 +505,9 @@ def main() -> None:
             print("无可用行情数据")
             return
         passed_strategies = load_passed_strategies()
+        ratios = _effective_ma_ratios(passed_strategies)
         conn = open_db(args.db)
-        provenance = pick_provenance(conn)
+        provenance = pick_provenance(conn, ratios=ratios)
         for td in trade_dates:
             existing = conn.execute(
                 "SELECT COUNT(*) FROM daily_picks WHERE date = ?", (td,)
@@ -489,7 +519,8 @@ def main() -> None:
             if not row:
                 print(f"  {td}: 无行情数据，跳过")
                 continue
-            ma_count = upsert_picks(conn, td, "均线", build_ma_picks(stocks, args.top, passed_strategies),
+            ma_count = upsert_picks(conn, td, "均线",
+                                    build_ma_picks(stocks, args.top, passed_strategies, ratios=ratios),
                                     provenance=provenance)
             buy_count = upsert_picks(conn, td, "买入信号", build_buy_picks(stocks, args.top),
                                      provenance=provenance)

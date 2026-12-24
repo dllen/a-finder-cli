@@ -1657,11 +1657,23 @@ def dataset_version(conn: sqlite3.Connection) -> str:
     return "sha256:" + hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
 
 
-def parameters_hash(conn: sqlite3.Connection) -> str:
-    """当前 champion 参数指纹：ratios_json 按 keys 排序后 sha256 前 16 位。
+def ratios_hash(ratios: Dict) -> str:
+    """ratios 字典的规范指纹：json.dumps(sort_keys=True) → sha256 前 16 位。
 
-    与 ``shared_lib.strategy.params_hash`` 的 json.dumps(sort_keys=True) 同口径
-    （只是截前 16 位并带 ``sha256:`` 前缀）。
+    与 ``shared_lib.strategy.params_hash`` 的 payload 同口径（只是截前 16 位
+    并带 ``sha256:`` 前缀）。
+    """
+    payload = json.dumps(ratios, sort_keys=True, default=str)
+    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+def parameters_hash(conn: sqlite3.Connection) -> str:
+    """当前 champion 配置里的 ratios 指纹（**兜底口径**）。
+
+    ⚠️ ``daily_picks.parameters_hash`` 的语义是「该次均线板**实际生效**的
+    ratios 指纹」（其它榜不吃 ratios，但这一列是当次选股统一写的）。
+    调用方应通过 ``pick_provenance(conn, ratios=实际生效的 ratios)`` 传入；
+    只有没传 ratios 时才会退回本函数 —— 拿 champion 配置的 ratios 算。
     表缺失 / 没有 champion / ratios_json 为空或坏 JSON ⇒ 返回 ""，不伪造。
     """
     try:
@@ -1679,5 +1691,4 @@ def parameters_hash(conn: sqlite3.Connection) -> str:
         return ""
     if ratios is None:
         return ""
-    payload = json.dumps(ratios, sort_keys=True, default=str)
-    return "sha256:" + hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+    return ratios_hash(ratios)

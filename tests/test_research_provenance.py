@@ -2,16 +2,17 @@
 """daily_picks 的溯源列：从今天起有值，历史行留 NULL。"""
 import sqlite3
 
-import pytest
-
 import pick_history as ph
+from candidate_rules import DEFAULT_STRATEGY_RATIOS
 from db_repository import (
     dataset_version,
     open_db,
     parameters_hash,
+    ratios_hash,
     universe_version,
 )
 from pick_history import upsert_picks
+from strategies.adapter import merged_strategy_ratios
 
 PICK = {"rank": 1, "code": "000001", "name": "平安银行",
         "strategy": "回调买入", "buy": 10.0, "stop": 9.0,
@@ -172,6 +173,54 @@ def test_parameters_hash_handles_missing_champion_or_bad_json(tmp_path):
     conn.close()
 
 
+def test_ratios_hash_matches_golden_value():
+    """golden：固定 ratios 必须得出固定指纹（不能只让被测函数自己和自己比）。"""
+    assert ratios_hash({"a": 1, "b": 0.5}) == "sha256:5e3fb6d0f85ec7cd"
+    # 键顺序无关（json sort_keys）
+    assert ratios_hash({"b": 0.5, "a": 1}) == "sha256:5e3fb6d0f85ec7cd"
+
+
+def test_pick_provenance_unknown_values_become_null():
+    """未知的版本值写 NULL，而不是空字符串。"""
+    bare = sqlite3.connect(":memory:")
+    prov = ph.pick_provenance(bare)
+    assert prov == {
+        "dataset_version": None,
+        "strategy_version": "1.0.0",
+        "parameters_hash": None,
+        "universe_version": None,
+        "benchmark_id": "sh000300",
+    }
+    bare.close()
+
+
+def test_unknown_provenance_values_are_stored_as_null(tmp_path):
+    """空库上 parameters_hash / universe_version 未知 ⇒ 列里真的是 NULL。"""
+    conn = open_db(str(tmp_path / "t.db"))
+    prov = ph.pick_provenance(conn)
+    assert prov["parameters_hash"] is None
+    assert prov["universe_version"] is None
+    upsert_picks(conn, "2026-12-23", "买入信号", [dict(PICK)], provenance=prov)
+    row = conn.execute(
+        "SELECT parameters_hash, universe_version FROM daily_picks"
+    ).fetchone()
+    assert row == (None, None)
+    conn.close()
+
+
+def test_pick_provenance_prefers_explicit_ratios_over_champion(tmp_path):
+    """给了实际生效的 ratios 就不能再记 champion 配置里的 ratios。"""
+    conn = open_db(str(tmp_path / "t.db"))
+    conn.execute(
+        "INSERT INTO strategy_config (created_at, active_json, ratios_json, status) "
+        "VALUES ('now', '[]', '{\"a\":1}', 'champion')"
+    )
+    prov = ph.pick_provenance(conn, ratios={"b": 2})
+    assert prov["parameters_hash"] == ratios_hash({"b": 2})
+    assert prov["parameters_hash"] != parameters_hash(conn)
+    conn.close()
+
+
 # ------------------------------------------------ 补：写入路径都要带 provenance
 
 
@@ -256,13 +305,25 @@ def test_batch_mode_writes_provenance_for_all_four_boards(tmp_path, monkeypatch)
     conn.close()
 
     _patch_builders(monkeypatch)
+    passed_strategies = {"布林超卖反弹"}
+    monkeypatch.setattr(ph, "load_passed_strategies", lambda *a, **k: set(passed_strategies))
+    captured = {}
+
+    def fake_ma(stocks, top, passed=None, regime=None, ratios=None):
+        captured["ratios"] = ratios
+        return [dict(PICK)]
+
+    monkeypatch.setattr(ph, "build_ma_picks", fake_ma)
     monkeypatch.setattr(sys, "argv",
                         ["pick_history.py", "--db", db, "--no-sync", "--batch"])
     ph.main()
 
+    expected_ratios = merged_strategy_ratios(set(passed_strategies))
+    assert captured["ratios"] == expected_ratios
+
     conn = open_db(db)
     try:
-        expected = (dataset_version(conn), "1.0.0", parameters_hash(conn),
+        expected = (dataset_version(conn), "1.0.0", ratios_hash(expected_ratios),
                     universe_version(conn), "sh000300")
         rows = conn.execute(
             "SELECT DISTINCT date, kind, dataset_version, strategy_version, "
@@ -274,5 +335,34 @@ def test_batch_mode_writes_provenance_for_all_four_boards(tmp_path, monkeypatch)
         assert {r[1] for r in rows} == {"均线", "买入信号", "信号策略", "多因子"}
         for r in rows:
             assert r[2:] == expected, r
+    finally:
+        conn.close()
+
+
+def test_run_picks_hashes_effective_default_ratios_when_champion_has_no_active(tmp_path, monkeypatch):
+    """champion active=[] ⇒ build_ma_picks 不传 ratios ⇒ 实际生效的是 DEFAULT。"""
+    db = str(tmp_path / "t.db")
+    _seed_pick_db(db)
+    conn = open_db(db)
+    champion_ratios = {"多均线突破": 0.9, "多均线回踩": 0.1}
+    conn.execute(
+        "UPDATE strategy_config SET active_json='[]', ratios_json=? "
+        "WHERE status='champion'",
+        ('{"多均线突破": 0.9, "多均线回踩": 0.1}',),
+    )
+    conn.commit()
+    conn.close()
+
+    _patch_builders(monkeypatch)
+    ph.run_picks(db, top=10, do_sync=False)
+
+    conn = open_db(db)
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT parameters_hash FROM daily_picks"
+        ).fetchall()
+        assert rows == [(ratios_hash(DEFAULT_STRATEGY_RATIOS),)]
+        assert rows[0][0] != ratios_hash(champion_ratios)
+        assert rows[0][0] != parameters_hash(conn)
     finally:
         conn.close()
