@@ -15,6 +15,9 @@ from pick_history import run_picks
 # plan_rows 去重规则随「组合页」一起下线（2026-11-05）；规则本身仍保留在
 # shared_lib/plan_rows.py，将来恢复功能时直接 import 即可
 
+#: 研究快照唯一路径：以本文件所在仓库为基准（不依赖 cwd；a-finder.sh web 不 cd）。
+RESEARCH_SNAPSHOT_PATH = Path(__file__).parent / "site" / "data" / "research.json"
+
 
 def esc_attr(s: str) -> str:
     """HTML-attr-safe escape (escapes both & < > and " ' for attr context)."""
@@ -415,10 +418,9 @@ def create_app(db_path="hs300.db", top=10):
         产物由 scripts/generate_research.py 生成；本地没生成过时返回 404 + 明确提示，
         不返回空壳（否则页面会显示「全部不可得」，看起来像数据坏了）。
         """
-        for candidate in (Path("site/data/research.json"),
-                          Path(__file__).parent / "site" / "data" / "research.json"):
-            if candidate.exists():
-                return jsonify(json.loads(candidate.read_text(encoding="utf-8")))
+        if RESEARCH_SNAPSHOT_PATH.exists():
+            return jsonify(json.loads(
+                RESEARCH_SNAPSHOT_PATH.read_text(encoding="utf-8")))
         return jsonify({
             "error": "研究快照未生成。请运行：python3 scripts/generate_research.py"
         }), 404

@@ -58,9 +58,14 @@ function compareStrategies(a, b) {
   return rankOf(a) - rankOf(b);
 }
 
+function isZeroCoverage(sc) {
+  return sc.coverage !== null && sc.coverage !== undefined
+    && Number(sc.coverage) === 0;
+}
+
 function totalReason(s) {
   const sc = s.score || {};
-  if (Number(sc.coverage) === 0) return '覆盖度为 0：所有评分维度都不可得';
+  if (isZeroCoverage(sc)) return '覆盖度为 0：所有评分维度都不可得';
   return '无可用评分结果';
 }
 
@@ -68,7 +73,7 @@ function totalCell(s) {
   const sc = s.score || {};
   // coverage==0 时 total 应为 null；旧产物/上游回归可能仍给 0.0 ⇒ 以覆盖率
   // 兜底，绝不把「0 个维度可算」渲染成 0 分。
-  if (Number(sc.coverage) === 0 || sc.total === null || sc.total === undefined) {
+  if (isZeroCoverage(sc) || sc.total === null || sc.total === undefined) {
     return unavailable(totalReason(s));
   }
   return num(sc.total, 1, totalReason(s));
@@ -82,7 +87,7 @@ function sampleReason(s) {
 }
 
 function coverageBar(coverage, maxCoverage) {
-  const cov = Number(coverage);
+  const cov = coverage === null || coverage === undefined ? NaN : Number(coverage);
   const ratio = Number.isFinite(cov) ? cov : 0;
   const pctv = Math.max(0, Math.min(100, (ratio / (maxCoverage || 1)) * 100));
   // aria-label 用**实际 coverage**，不是按上限归一化后的进度条宽度。
@@ -132,7 +137,7 @@ function renderOverview(data) {
     html += `<h3 class="research-group">${esc(g)}组</h3><div class="strategy-cards">`;
     list.forEach(s => {
       const sc = s.score || {};
-      const hasTotal = Number(sc.coverage) !== 0
+      const hasTotal = !isZeroCoverage(sc)
         && sc.total !== null && sc.total !== undefined;
       const suffix = hasTotal ? ' 分 · 覆盖 ' : ' · 覆盖 ';
       html += '<div class="strategy-card">' +

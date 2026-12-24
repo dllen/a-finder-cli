@@ -186,6 +186,16 @@ def test_score_all_ranks_within_coverage_groups_only():
     assert out["s2"]["rank"] == 1
 
 
+def test_score_all_zero_coverage_has_no_rank():
+    """coverage==0 的策略在评分层就没有排名，不是只在输出层抹掉。"""
+    m = _metrics()
+    raw = {name: {"s1": m[name], "s2": None} for name in AVAILABLE}
+    out = score_all({"s1": m, "s2": m}, raw)
+    assert out["s2"]["coverage"] == 0
+    assert out["s2"]["rank"] is None
+    assert out["s1"]["rank"] == 1
+
+
 def test_coverage_group_boundaries():
     assert coverage_group(0.75) == "高覆盖"
     assert coverage_group(0.60) == "中覆盖"

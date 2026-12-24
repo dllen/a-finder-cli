@@ -304,7 +304,7 @@ def _research_payload():
         _build_strategy("低覆盖甲", "低覆盖", 2, 40.0, 0.20),
         _build_strategy("中覆盖甲", "中覆盖", 2, 70.0, 0.55),
         _build_strategy("高覆盖乙", "高覆盖", 2, 80.0, 0.72, xss=True),
-        _build_strategy("零覆盖丙", "低覆盖", 1, None, 0.0, no_data=True),
+        _build_strategy("零覆盖丙", "低覆盖", None, None, 0.0, no_data=True),
         _build_strategy("中覆盖乙", "中覆盖", 1, 60.0, 0.52),
         _build_strategy("高覆盖甲", "高覆盖", 1, 92.5, 0.75, reverse_gates=True),
     ]
@@ -333,7 +333,7 @@ _DOM_HARNESS = textwrap.dedent(
     import { readFileSync } from 'node:fs';
     import { pathToFileURL } from 'node:url';
 
-    const [payloadPath, mode, jsPath, appMode] = process.argv.slice(2);
+    const [payloadPath, mode, jsPath, appMode, dataPrefix] = process.argv.slice(2);
     const ids = ['research-meta', 'research-warnings', 'research-overview',
                  'research-gates', 'research-metrics', 'research-oos'];
 
@@ -390,7 +390,7 @@ _DOM_HARNESS = textwrap.dedent(
         return dyn[id];
       },
     };
-    globalThis.window = { DATA_PREFIX: '', APP_MODE: appMode };
+    globalThis.window = { DATA_PREFIX: dataPrefix || '', APP_MODE: appMode };
     const fetchCalls = [];
     globalThis.fetch = async (url) => {
       fetchCalls.push(String(url));
@@ -439,7 +439,8 @@ _DOM_HARNESS = textwrap.dedent(
 )
 
 
-def _run_research_dom(tmp_path, payload=None, mode="ok", app_mode="static"):
+def _run_research_dom(tmp_path, payload=None, mode="ok", app_mode="static",
+                      data_prefix=""):
     node = shutil.which("node")
     if not node:
         pytest.skip("环境没有 node，跳过 research.js 假 DOM 渲染测试")
@@ -450,7 +451,7 @@ def _run_research_dom(tmp_path, payload=None, mode="ok", app_mode="static"):
         payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     result = subprocess.run(
         [node, str(harness), str(payload_path), mode,
-         str(ROOT / "static" / "js" / "research.js"), app_mode],
+         str(ROOT / "static" / "js" / "research.js"), app_mode, data_prefix],
         capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, f"node 假 DOM 渲染失败：\n{result.stderr}"
@@ -463,7 +464,7 @@ def research_dom(tmp_path_factory):
     return _run_research_dom(tmp, _research_payload())
 
 
-EXPECTED_ORDER = ["高覆盖甲", "高覆盖乙", "中覆盖乙", "中覆盖甲", "零覆盖丙", "低覆盖甲"]
+EXPECTED_ORDER = ["高覆盖甲", "高覆盖乙", "中覆盖乙", "中覆盖甲", "低覆盖甲", "零覆盖丙"]
 
 
 def test_research_js_syntax_check_runs_node():
@@ -586,17 +587,23 @@ def test_flask_has_research_route(tmp_path):
     assert "策略研究" in html
     assert "js/research.js" in html
     assert 'aria-current="page"' in html
-    assert '"/research"' in (ROOT / "app.py").read_text(encoding="utf-8")
+    assert 'id="research-overview"' in html
 
 
 def test_research_api_reads_site_snapshot(tmp_path, monkeypatch):
-    """Flask API 与静态站读同一份 site/data/research.json。"""
+    """Flask API 固定读模块所在仓库的 site/data/research.json，不受 cwd 影响。"""
     import app as app_module
 
-    (tmp_path / "site" / "data").mkdir(parents=True)
     payload = {"schema_version": "1.0", "as_of_date": "2026-12-24", "strategies": []}
-    (tmp_path / "site" / "data" / "research.json").write_text(
+    snapshot = tmp_path / "module" / "site" / "data" / "research.json"
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text(
         json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(app_module, "RESEARCH_SNAPSHOT_PATH", snapshot)
+    decoy = tmp_path / "site" / "data" / "research.json"
+    decoy.parent.mkdir(parents=True)
+    decoy.write_text(json.dumps({"schema_version": "1.0", "decoy": True}),
+                     encoding="utf-8")
     monkeypatch.chdir(tmp_path)
     app = app_module.create_app(db_path=str(tmp_path / "hs300.db"))
     resp = app.test_client().get("/api/research")
@@ -608,7 +615,8 @@ def test_research_api_missing_snapshot_returns_404_with_hint(tmp_path, monkeypat
     """快照没生成时 404 + 明确提示，不返回空壳。"""
     import app as app_module
 
-    monkeypatch.setattr(app_module, "__file__", str(tmp_path / "app.py"))
+    monkeypatch.setattr(app_module, "RESEARCH_SNAPSHOT_PATH",
+                        tmp_path / "missing" / "research.json")
     monkeypatch.chdir(tmp_path)
     app = app_module.create_app(db_path=str(tmp_path / "hs300.db"))
     resp = app.test_client().get("/api/research")
@@ -618,9 +626,13 @@ def test_research_api_missing_snapshot_returns_404_with_hint(tmp_path, monkeypat
     assert "generate_research.py" in error
 
 
-def test_export_writes_research_html():
-    src = (ROOT / "export_json.py").read_text(encoding="utf-8")
-    assert "research.html" in src
+def test_research_static_page_renders_with_versioned_module():
+    from export_json import _render_static_page
+
+    html = _render_static_page("research.html", today="2026-12-24", year=2026)
+    assert "策略研究" in html
+    assert 'window.APP_MODE="static"' in html
+    assert "static/js/research.js?v=" in html
 
 
 def test_cache_bust_applies_to_double_quoted_import():
@@ -667,8 +679,26 @@ def test_research_js_dom_zero_coverage_ignores_numeric_total(tmp_path):
     assert 'strategy-card__score">0' not in card
 
 
+def test_research_js_dom_null_coverage_is_unavailable_not_zero(tmp_path):
+    """coverage=null 是「缺值」，不能因为 Number(null)===0 被说成覆盖度为 0。"""
+    payload = json.loads(json.dumps(_research_payload()))
+    target = next(s for s in payload["strategies"]
+                  if s["display_name"] == "高覆盖甲")
+    target["score"]["coverage"] = None
+    target["score"]["total"] = None
+    rendered = _run_research_dom(tmp_path, payload=payload)
+    overview = rendered["containers"]["research-overview"]
+    card = next(chunk for chunk in overview.split('<div class="strategy-card">')
+                if "高覆盖甲" in chunk)
+    assert "覆盖度为 0" not in card
+    assert "无可用评分结果" in card
+    assert 'aria-label="覆盖率 不可得"' in card
+    assert 'aria-label="覆盖率 0.0%"' not in card
+
+
 def test_research_js_dom_fetches_api_endpoint_in_api_mode(tmp_path):
-    rendered = _run_research_dom(tmp_path, payload=_research_payload(), app_mode="api")
+    rendered = _run_research_dom(tmp_path, payload=_research_payload(),
+                                 app_mode="api", data_prefix="/mirror/")
     assert rendered["fetchCalls"] == ["/api/research"]
 
 
@@ -677,14 +707,22 @@ def test_research_js_dom_fetches_static_json_in_static_mode(tmp_path):
     assert rendered["fetchCalls"] == ["data/research.json"]
 
 
+def test_research_js_dom_fetches_static_json_with_data_prefix(tmp_path):
+    rendered = _run_research_dom(tmp_path, payload=_research_payload(),
+                                 app_mode="static", data_prefix="/mirror/")
+    assert rendered["fetchCalls"] == ["/mirror/data/research.json"]
+
+
 def test_research_flask_page_fetch_path_serves_200(tmp_path, monkeypatch):
     """Flask 页面的研究脚本按 APP_MODE=api 走 /api/research，且该地址真的 200。"""
     import app as app_module
 
     payload = _research_payload()
-    (tmp_path / "site" / "data").mkdir(parents=True)
-    (tmp_path / "site" / "data" / "research.json").write_text(
+    snapshot = tmp_path / "module" / "site" / "data" / "research.json"
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text(
         json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(app_module, "RESEARCH_SNAPSHOT_PATH", snapshot)
     monkeypatch.chdir(tmp_path)
     app = app_module.create_app(db_path=str(tmp_path / "hs300.db"))
     client = app.test_client()

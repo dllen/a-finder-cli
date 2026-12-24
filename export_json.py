@@ -399,11 +399,11 @@ def export(db_path: str, out_dir: str) -> int:
         _export_cb_data(conn, data_dir)
         _export_stats(conn, data_dir)
         # 策略研究快照：单一 JSON，Flask 与静态站共读（spec §4.1）
-        if RESEARCH_SOURCE.exists():
-            research_dst = data_dir / "research.json"
-            # `--out site` 时源与目标是同一个文件；shutil.copy 会抛 SameFileError。
-            if RESEARCH_SOURCE.resolve() != research_dst.resolve():
-                shutil.copy(RESEARCH_SOURCE, research_dst)
+        # 目标目录里已有快照时以它为唯一源（Task 17 会先 generate 到自定义 --out）；
+        # 只有当目标没有快照时才回退到仓库 site/data 的默认产物。
+        research_dst = data_dir / "research.json"
+        if not research_dst.exists() and RESEARCH_SOURCE.exists():
+            shutil.copy(RESEARCH_SOURCE, research_dst)
     finally:
         conn.close()
 

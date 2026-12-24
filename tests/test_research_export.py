@@ -517,6 +517,26 @@ def test_export_copies_research_json_and_renders_html(tmp_path, monkeypatch):
     assert "static/js/research.js?v=" in html
 
 
+def test_export_keeps_existing_research_snapshot_in_custom_out(tmp_path, monkeypatch):
+    """非默认 --out：out/data 里刚生成的快照优先，不能被仓库旧快照覆盖。"""
+    import export_json
+
+    db = _make_export_db(tmp_path)
+    old_source = tmp_path / "old_source.json"
+    old_source.write_text(json.dumps({"schema_version": "1.0", "probe": "OLD"}),
+                          encoding="utf-8")
+    monkeypatch.setattr(export_json, "RESEARCH_SOURCE", old_source)
+    out = tmp_path / "dist"
+    snapshot = out / "data" / "research.json"
+    snapshot.parent.mkdir(parents=True)
+    new_body = json.dumps({"schema_version": "1.0", "probe": "NEW"})
+    snapshot.write_text(new_body, encoding="utf-8")
+
+    assert export_json.export(str(db), str(out)) == 0
+    assert snapshot.read_text(encoding="utf-8") == new_body
+    assert (out / "research.html").exists()
+
+
 def test_export_handles_research_source_inside_output(tmp_path, monkeypatch):
     """`--out site` 时源与目标是同一个文件 —— shutil.copy 必须不炸。"""
     import export_json

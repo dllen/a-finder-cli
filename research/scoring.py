@@ -193,9 +193,13 @@ def score_all(metrics_by_sid: Dict[str, Dict],
         res = score_one(metrics, ranks, sid)
         res["coverage_group"] = coverage_group(res["coverage"])
         out[sid] = res
-    # 分组内排名：不同覆盖度的总分不可直接比
+    # 分组内排名：不同覆盖度的总分不可直接比；coverage==0 没有有效总分
+    # ⇒ 不参与排名，rank 明确为 None（评分层契约，输出层不再补救）。
+    for sid in out:
+        out[sid]["rank"] = None
     for group in {v["coverage_group"] for v in out.values()}:
-        members = [s for s, v in out.items() if v["coverage_group"] == group]
+        members = [s for s, v in out.items()
+                   if v["coverage_group"] == group and v["coverage"] > 0]
         members.sort(key=lambda s: (-out[s]["total"], s))
         for i, sid in enumerate(members, 1):
             out[sid]["rank"] = i
