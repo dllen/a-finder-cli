@@ -1603,7 +1603,7 @@ def get_judged_pick_samples(conn: sqlite3.Connection) -> List[Dict]:
         rows = conn.execute(
             """
             SELECT date, source, code, strategy, kind, score, buy, stop, target,
-                   outcome_pct, win, exit_reason
+                   outcome_pct, win, exit_reason, exit_date
             FROM pick_outcomes
             WHERE win IS NOT NULL AND exit_reason IS NOT NULL
             ORDER BY date, code, strategy
@@ -1612,7 +1612,7 @@ def get_judged_pick_samples(conn: sqlite3.Connection) -> List[Dict]:
     except sqlite3.OperationalError:
         return []
     keys = ("date", "source", "code", "strategy", "kind", "score", "buy", "stop",
-            "target", "outcome_pct", "win", "exit_reason")
+            "target", "outcome_pct", "win", "exit_reason", "exit_date")
     return [dict(zip(keys, r)) for r in rows]
 
 

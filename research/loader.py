@@ -36,6 +36,7 @@ class Sample:
     outcome_pct: Optional[float]
     win: Optional[bool]
     exit_reason: Optional[str]
+    exit_date: Optional[str]
 
 
 @dataclass
@@ -100,6 +101,7 @@ def _load_context(conn: sqlite3.Connection, db_path: str) -> ResearchContext:
             outcome_pct=r["outcome_pct"],
             win=None if r["win"] is None else bool(r["win"]),
             exit_reason=r["exit_reason"],
+            exit_date=r["exit_date"],
         )
         for r in get_judged_pick_samples(conn)
     ]

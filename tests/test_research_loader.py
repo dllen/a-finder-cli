@@ -125,6 +125,12 @@ def test_loader_returns_only_judged_samples(tmp_path):
     assert all(s.exit_reason for s in ctx.samples)
 
 
+def test_loader_samples_carry_exit_date(tmp_path):
+    """exit_date 要一路从 pick_outcomes → get_judged_pick_samples → Sample。"""
+    ctx = load_all(str(_seed(tmp_path)))
+    assert ctx.samples[0].exit_date == "2026-01-09"
+
+
 def test_loader_excludes_unlabeled_rows(tmp_path):
     db = _seed(tmp_path)
     conn = sqlite3.connect(str(db))

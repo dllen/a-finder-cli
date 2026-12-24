@@ -10,7 +10,8 @@
 单位契约（全模块统一）：
 - 收益一律是**小数**：0.05 = +5%（`outcome_pct` 虽带 `_pct` 也是小数，不是 5.0）。
 - `bench_by_date` 是「日期 → **同持有期**基准收益」的小数，不是日收益、不是收盘价。
-- `annualized_return` / `sharpe` / `sortino` 的 252 假设「一期 = 一个交易日」。
+- `annualized_return` / `sharpe` / `sortino` 默认假设「一期 = 一个交易日」(252)，
+  但都接受 `periods_per_year` —— 评估期是 10 日 cohort 时一年只有 25.2 期。
 """
 from __future__ import annotations
 
@@ -123,10 +124,12 @@ def drawdown_recovery(series: Sequence[float]) -> Optional[int]:
     return None
 
 
-def annualized_return(returns: Sequence[float]) -> Optional[float]:
+def annualized_return(returns: Sequence[float],
+                      periods_per_year: float = TRADING_DAYS) -> Optional[float]:
     """年化收益（几何）。空序列 / 累计亏损到 0 以下 ⇒ None。
 
-    假设「一期 = 一个交易日」（252 期/年）。全零收益是 **0.0**
+    默认假设「一期 = 一个交易日」（252 期/年）；一期是 10 日 cohort 时
+    传 `periods_per_year=25.2`。全零收益是 **0.0**
     （真的没涨没跌），不是 None。不四舍五入（保持与手算公式一致）。
     """
     if not returns:
@@ -136,7 +139,7 @@ def annualized_return(returns: Sequence[float]) -> Optional[float]:
         growth *= (1.0 + r)
     if growth <= 0:
         return None
-    return growth ** (TRADING_DAYS / len(returns)) - 1.0
+    return growth ** (periods_per_year / len(returns)) - 1.0
 
 
 def _std(xs: Sequence[float]) -> Optional[float]:
@@ -147,10 +150,12 @@ def _std(xs: Sequence[float]) -> Optional[float]:
     return math.sqrt(var)
 
 
-def sharpe(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
-    """年化 Sharpe。波动为 0 ⇒ None。假设「一期 = 一个交易日」（252）。
+def sharpe(returns: Sequence[float], rf: float = 0.0,
+           periods_per_year: float = TRADING_DAYS) -> Optional[float]:
+    """年化 Sharpe。波动为 0 ⇒ None。默认假设「一期 = 一个交易日」（252）。
 
-    `returns` 是小数收益；`rf` 是年化无风险利率，每期扣 `rf / 252`。
+    `returns` 是小数收益；`rf` 是年化无风险利率，每期扣
+    `rf / periods_per_year`。
     """
     if len(returns) < 2:
         return None
@@ -158,24 +163,27 @@ def sharpe(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
     if not sd or sd <= _VOL_EPS:
         return None
     mean = sum(returns) / len(returns)
-    return round((mean - rf / TRADING_DAYS) / sd * math.sqrt(TRADING_DAYS), 4)
+    return round((mean - rf / periods_per_year) / sd
+                 * math.sqrt(periods_per_year), 4)
 
 
-def sortino(returns: Sequence[float], rf: float = 0.0) -> Optional[float]:
+def sortino(returns: Sequence[float], rf: float = 0.0,
+            periods_per_year: float = TRADING_DAYS) -> Optional[float]:
     """年化 Sortino（只惩罚下行波动）。下行波动为 0 ⇒ None。
 
-    口径：先取 `min(0, r - rf/252)` 得到含 0 的下行序列，再取它的**样本 std**
-    （n-1），不是教科书的目标半方差 RMS。假设「一期 = 一个交易日」（252）；
+    口径：先取 `min(0, r - rf/periods_per_year)` 得到含 0 的下行序列，再取它的**样本 std**
+    （n-1），不是教科书的目标半方差 RMS。默认假设「一期 = 一个交易日」（252）；
     `returns` 是小数收益。
     """
     if len(returns) < 2:
         return None
-    downside = [min(0.0, r - rf / TRADING_DAYS) for r in returns]
+    downside = [min(0.0, r - rf / periods_per_year) for r in returns]
     dd = _std(downside)
     if not dd or dd <= _VOL_EPS:
         return None
     mean = sum(returns) / len(returns)
-    return round((mean - rf / TRADING_DAYS) / dd * math.sqrt(TRADING_DAYS), 4)
+    return round((mean - rf / periods_per_year) / dd
+                 * math.sqrt(periods_per_year), 4)
 
 
 def calmar(annual_ret: Optional[float], max_dd: Optional[float]) -> Optional[float]:

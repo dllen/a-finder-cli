@@ -115,6 +115,34 @@ def test_annualized_return_total_loss_is_none():
     assert annualized_return([-1.0, 0.05]) is None
 
 
+def test_annualized_return_accepts_periods_per_year():
+    """一期是一个 10 日 cohort ⇒ 一年 25.2 期，不是 252 期。"""
+    assert annualized_return([0.01] * 25, periods_per_year=25.2) == pytest.approx(
+        1.01 ** 25.2 - 1)
+    # 默认参数不能变：仍是「一期 = 一个交易日」。
+    assert annualized_return([0.01] * 25) == pytest.approx(1.01 ** 252 - 1)
+
+
+def test_sharpe_and_sortino_accept_periods_per_year():
+    import math
+
+    r = [0.01, 0.02, 0.015, 0.03]
+    mean = sum(r) / len(r)
+    sd = math.sqrt(sum((x - mean) ** 2 for x in r) / (len(r) - 1))
+    assert sharpe(r, periods_per_year=25.2) == pytest.approx(
+        round(mean / sd * math.sqrt(25.2), 4))
+    s = [-0.02, 0.01, 0.03, -0.01]
+    smean = sum(s) / len(s)
+    downside = [min(0.0, x) for x in s]
+    dmean = sum(downside) / len(downside)
+    dsd = math.sqrt(sum((x - dmean) ** 2 for x in downside) / (len(downside) - 1))
+    assert sortino(s, periods_per_year=25.2) == pytest.approx(
+        round(smean / dsd * math.sqrt(25.2), 4))
+    # rf 也按 annual / periods_per_year 折算。
+    assert sharpe(r, rf=0.0252, periods_per_year=25.2) == pytest.approx(
+        round((mean - 0.0252 / 25.2) / sd * math.sqrt(25.2), 4))
+
+
 def test_sharpe_numeric_annualized_and_rf():
     r = [0.01, 0.02, 0.015, 0.03]
     # 手算：mean=0.01875, 样本 std=0.008539...，×√252 = 34.8569
