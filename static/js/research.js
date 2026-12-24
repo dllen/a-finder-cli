@@ -3,7 +3,7 @@
 // ⚠️ 纪律（来自既有 bug 教训）：
 //  - 自由文本进 innerHTML 前**必须**走 dom.js 的 esc（briefing.js 漏了一半 ⇒ XSS）
 //  - 不可得项渲染成「不可得 + 原因」，**不用 0 冒充**
-//  - import 用**单引号**（export_json 的 ?v= 正则只匹配单引号，双引号会漏 cache-bust）
+//  - import 的单/双引号都行（export_json 的 ?v= 重写正则两种引号都覆盖）
 
 import { esc } from './dom.js';
 
@@ -309,9 +309,15 @@ function renderOos(data) {
 
 // ---------- 启动 ----------
 
+function researchUrl() {
+  // Flask 页面 URL 是 /research；相对 data/research.json 会解析成
+  // /data/research.json（没有这个路由）⇒ API 模式必须走 /api/research。
+  if (window.APP_MODE === 'api') return '/api/research';
+  return (window.DATA_PREFIX || '') + 'data/research.json';
+}
+
 async function main() {
-  const prefix = window.DATA_PREFIX || '';
-  const url = prefix + 'data/research.json';
+  const url = researchUrl();
   let data;
   try {
     const res = await fetch(url, { cache: 'no-store' });

@@ -333,7 +333,7 @@ _DOM_HARNESS = textwrap.dedent(
     import { readFileSync } from 'node:fs';
     import { pathToFileURL } from 'node:url';
 
-    const [payloadPath, mode, jsPath] = process.argv.slice(2);
+    const [payloadPath, mode, jsPath, appMode] = process.argv.slice(2);
     const ids = ['research-meta', 'research-warnings', 'research-overview',
                  'research-gates', 'research-metrics', 'research-oos'];
 
@@ -390,8 +390,10 @@ _DOM_HARNESS = textwrap.dedent(
         return dyn[id];
       },
     };
-    globalThis.window = { DATA_PREFIX: '' };
-    globalThis.fetch = async () => {
+    globalThis.window = { DATA_PREFIX: '', APP_MODE: appMode };
+    const fetchCalls = [];
+    globalThis.fetch = async (url) => {
+      fetchCalls.push(String(url));
       if (mode === 'error') throw new Error('boom ' + '<img src=x onerror=alert(1)>');
       return {
         ok: true,
@@ -431,12 +433,13 @@ _DOM_HARNESS = textwrap.dedent(
     process.stdout.write(JSON.stringify({
       containers: Object.fromEntries(ids.map((id) => [id, els[id].innerHTML])),
       click,
+      fetchCalls,
     }));
     '''
 )
 
 
-def _run_research_dom(tmp_path, payload=None, mode="ok"):
+def _run_research_dom(tmp_path, payload=None, mode="ok", app_mode="static"):
     node = shutil.which("node")
     if not node:
         pytest.skip("环境没有 node，跳过 research.js 假 DOM 渲染测试")
@@ -447,7 +450,7 @@ def _run_research_dom(tmp_path, payload=None, mode="ok"):
         payload_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     result = subprocess.run(
         [node, str(harness), str(payload_path), mode,
-         str(ROOT / "static" / "js" / "research.js")],
+         str(ROOT / "static" / "js" / "research.js"), app_mode],
         capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, f"node 假 DOM 渲染失败：\n{result.stderr}"
@@ -662,3 +665,36 @@ def test_research_js_dom_zero_coverage_ignores_numeric_total(tmp_path):
                 if "零覆盖丙" in chunk)
     assert "覆盖度为 0" in card
     assert 'strategy-card__score">0' not in card
+
+
+def test_research_js_dom_fetches_api_endpoint_in_api_mode(tmp_path):
+    rendered = _run_research_dom(tmp_path, payload=_research_payload(), app_mode="api")
+    assert rendered["fetchCalls"] == ["/api/research"]
+
+
+def test_research_js_dom_fetches_static_json_in_static_mode(tmp_path):
+    rendered = _run_research_dom(tmp_path, payload=_research_payload(), app_mode="static")
+    assert rendered["fetchCalls"] == ["data/research.json"]
+
+
+def test_research_flask_page_fetch_path_serves_200(tmp_path, monkeypatch):
+    """Flask 页面的研究脚本按 APP_MODE=api 走 /api/research，且该地址真的 200。"""
+    import app as app_module
+
+    payload = _research_payload()
+    (tmp_path / "site" / "data").mkdir(parents=True)
+    (tmp_path / "site" / "data" / "research.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    app = app_module.create_app(db_path=str(tmp_path / "hs300.db"))
+    client = app.test_client()
+
+    page = client.get("/research")
+    assert page.status_code == 200
+    assert 'window.APP_MODE="api"' in page.get_data(as_text=True)
+    rendered = _run_research_dom(tmp_path, payload=payload, app_mode="api")
+    assert rendered["fetchCalls"] == ["/api/research"]
+    resp = client.get(rendered["fetchCalls"][0])
+    assert resp.status_code == 200
+    assert resp.get_json() == payload
+    assert client.get("/data/research.json").status_code == 404
