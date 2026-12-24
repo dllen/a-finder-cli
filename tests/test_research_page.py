@@ -121,3 +121,30 @@ def test_state_badge_contrast_meets_wcag_aa():
             lum_ink = _oklch_luminance(ink)
             ratio = (max(lum_bg, lum_ink) + 0.05) / (min(lum_bg, lum_ink) + 0.05)
             assert ratio >= 4.5, f"{mode} --color-state-{name} 对比度 {ratio:.2f} < 4.5"
+
+
+def test_research_js_escapes_unavailable_reason():
+    """自由文本进 innerHTML 前必须走 esc —— briefing.js 就是漏了这一半。"""
+    src = (ROOT / "static" / "js" / "research.js").read_text(encoding="utf-8")
+    assert "esc(" in src
+    # 不可得原因、caveat、状态理由都是自由文本
+    for needle in ("reason", "caveats", "state_reason"):
+        assert needle in src
+
+
+def test_research_js_does_not_reimplement_escape():
+    """不要自造 escapeHtml —— 复用 dom.js 的 esc（briefing.js 的教训）。"""
+    src = (ROOT / "static" / "js" / "research.js").read_text(encoding="utf-8")
+    assert "function escapeHtml" not in src
+    assert "from './dom.js'" in src
+
+
+def test_research_js_renders_unavailable_as_text_not_zero():
+    """不可得必须渲染成「不可得 + 原因」，不能是 0 或空白。"""
+    src = (ROOT / "static" / "js" / "research.js").read_text(encoding="utf-8")
+    assert "不可得" in src
+
+
+def test_research_js_has_error_state():
+    src = (ROOT / "static" / "js" / "research.js").read_text(encoding="utf-8")
+    assert "catch" in src
