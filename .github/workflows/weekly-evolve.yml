@@ -129,6 +129,17 @@ jobs:
             echo "::warning::市场状态同步失败" >> "$GITHUB_STEP_SUMMARY"
           }
 
+      # 研究页的基准指数（Task 17）：先同步再生成快照。
+      # ⚠️ 拿不到指数只是没有超额结论，不能拖停后续步骤。
+      - name: 同步沪深300 指数（研究页的超额基准）
+        if: always()
+        run: |
+          set -uo pipefail
+          python3 scripts/sync_index_prices.py --db hs300.db || {
+            echo "::warning::指数同步失败 —— 研究页的超额指标将不可得（不算错，但没结论）"
+            echo "::warning::指数同步失败" >> "$GITHUB_STEP_SUMMARY"
+          }
+
       # 策略研究快照（Task 17）：除写出 site/data/research.json 外还会
       # INSERT research_snapshots ⇒ 必须在**保存谱系之前**跑，快照行才进谱系。
       - name: 生成策略研究快照

@@ -615,6 +615,8 @@ def test_weekly_workflow_generates_research():
         pytest.skip("没有 weekly-evolve.yml")
     text = p.read_text(encoding="utf-8")
     assert "generate_research" in text
+    # 周更也要同步指数（超额基准），且必须在生成快照之前
+    assert text.index("sync_index_prices.py") < text.index("generate_research")
     # 快照会写入 research_snapshots 表 ⇒ 必须在保存谱系之前
     assert text.index("generate_research") < text.index("保存谱系到 release")
 
@@ -628,3 +630,24 @@ def test_deploy_site_workflow_syncs_index_and_research_before_export():
     # 两步都容错：外部指数源失败不该让已经同步好的当天站点不发布
     assert "::warning::" in text[index_at:research_at]
     assert "::warning::" in text[research_at:export_at]
+
+
+def test_daily_audit_workflow_syncs_index_and_research_before_export():
+    """daily-audit 也会 force-orphan 发布 ./site —— 不生成会删掉线上 /research。"""
+    text = _workflow_text("daily-audit.yml")
+    export_at = text.index("python3 export_json.py")
+    index_at = text.index("sync_index_prices.py")
+    research_at = text.index("generate_research.py")
+    assert index_at < research_at < export_at
+    # 两步的 if 必须与 export step 的门完全一致（recheck 干净才导出/发布）
+    gate = "if: steps.recheck.outputs.recheck_rc == '0'"
+    index_step_at = text.rindex("- name: 同步沪深300 指数", 0, index_at)
+    research_step_at = text.rindex("- name: 生成策略研究快照", 0, research_at)
+    export_step_at = text.index("- name: 导出修复后的数据")
+    assert text[index_step_at:export_step_at].count(gate) == 2, (
+        "daily-audit 的指数/研究两步必须和 export 用同一个 recheck_rc 条件"
+    )
+    assert gate in text[export_step_at:export_at]
+    # 两步都容错：外部指数源失败不该让当天已修好的站点不发布
+    assert "::warning::" in text[index_step_at:research_step_at]
+    assert "::warning::" in text[research_step_at:export_step_at]

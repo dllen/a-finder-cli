@@ -280,6 +280,31 @@ jobs:
           fi
           echo "recheck_rc=$rc" >> "$GITHUB_OUTPUT"
 
+      # 研究页的两步（Task 17）：必须和导出同门（recheck 干净）—— 这个 workflow
+      # 导出后会把 ./site force-orphan 发布，不重新生成 research.json 就没有
+      # research.html，线上 /research 会被删掉。
+      #
+      # ⚠️ 指数源失败只是没有超额结论，不能拖停导出。
+      - name: 同步沪深300 指数（研究页的超额基准）
+        if: steps.recheck.outputs.recheck_rc == '0'
+        run: |
+          set -uo pipefail
+          python3 scripts/sync_index_prices.py --db hs300.db || {
+            echo "::warning::指数同步失败 —— 研究页的超额指标将不可得（不算错，但没结论）"
+            echo "::warning::指数同步失败" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+      # 先写 site/data/research.json 再 export：export_json 在目标已有快照时
+      # 保留它（缺失才兜底），否则不会渲染 research.html。
+      - name: 生成策略研究快照
+        if: steps.recheck.outputs.recheck_rc == '0'
+        run: |
+          set -uo pipefail
+          python3 scripts/generate_research.py --db hs300.db --out site/data/research.json || {
+            echo "::warning::研究快照生成失败 —— /research 页会显示「加载失败」"
+            echo "::warning::研究快照生成失败" >> "$GITHUB_STEP_SUMMARY"
+          }
+
       - name: 导出修复后的数据（仅在复检干净时）
         id: export
         if: steps.recheck.outputs.recheck_rc == '0'
