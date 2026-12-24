@@ -47,8 +47,10 @@ def _cb_segment(body):
     assert "export_json.py" in body, "cmd_site 里没有 export_json.py 调用"
     # 锚定真实调用（函数头注释里也提到 cb-picks，不能取第一次出现）
     start = body.index("run_cmd cb-picks")
-    end = body.index("export_json.py")
-    assert start < end, "cb-picks 必须在 export_json.py 之前"
+    # cb-picks 分段到「研究页数据」块之前（2026-12-24 起该块抽成了
+    # ensure_research_snapshot 调用；再往后到 export_json 会把它也算进来）
+    end = body.index("# ---- 研究页数据")
+    assert start < end, "cb-picks 必须在研究页数据块之前"
     return body[start:end]
 
 

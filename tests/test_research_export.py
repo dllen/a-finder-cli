@@ -274,15 +274,20 @@ def _cal30():
 def test_empty_cohorts_are_flat_zero_and_count_as_periods(tmp_path, monkeypatch):
     """无样本的 cohort 按空仓 0 收益计入；年化用全部日历期数（不是非空期数）。"""
     import generate_research as gr
+    import datetime as dt
     cal = _cal30()
+    extra = [(dt.date(2026, 10, 8) + dt.timedelta(days=i)).isoformat()
+             for i in range(10)]
     samples = [_mk_sample(cal[0], 0.01)]
-    periods = gr._periods(samples, {d: 100.0 for d in cal}, cal)
+    # close 用全量指数日期（可超出 holdout 日历）：末 cohort 也要满 10 日窗口
+    periods = gr._periods(samples, {d: 100.0 for d in cal + extra}, cal)
     assert [p["n"] for p in periods] == [1, 0, 0]
     assert periods[1]["return"] == 0.0
-    # 空 cohort 的基准 = 同一窗口（cohort 首日 → 第 i+HOLDING_DAYS 个日历日）
+    # 空 cohort 的基准 = 同一窗口（cohort 首日 → 之后第 HOLDING_DAYS 个指数交易日）
     assert periods[1]["benchmark_return"] == 0.0
 
     ctx = _mk_ctx(samples, cal)
+    ctx.benchmark = [(d, 100.0) for d in cal + extra]
     payload = _holdout_payload(tmp_path, monkeypatch, ctx)
     s = _by_name(payload, "回调买入")
     assert s["win_rates"]["n_periods"] == 3
@@ -401,18 +406,25 @@ def test_enough_holdout_samples_can_pass_gate2(tmp_path, monkeypatch):
 
 
 def test_empty_cohort_benchmark_uses_same_holding_window():
-    """空 cohort 的 benchmark_return = cohort 首日 → 第 i+HOLDING_DAYS 个日历日的指数涨跌。"""
+    """空 cohort 的 benchmark_return = cohort 首日 → 之后第 HOLDING_DAYS 个**指数交易日**。
+
+    ⚠️ 不能用 holdout 日历末尾截断：49 天日历的最后一段只有 9 天 ⇒ 基准少算一天。
+    close_by_date 来自全量 index_prices，可超出 HOLDOUT_TO。
+    """
     import generate_research as gr
+    import datetime as dt
     cal = _cal30()
-    close = {d: 100.0 for d in cal}
+    extra = [(dt.date(2026, 10, 8) + dt.timedelta(days=i)).isoformat()
+             for i in range(10)]
+    close = {d: 100.0 for d in cal + extra}
     close[cal[10]] = 110.0
-    close[cal[29]] = 120.0
+    close[extra[0]] = 120.0          # = cal[20] 之后的第 10 个指数交易日
     samples = [_mk_sample(cal[10], 0.01)]      # 只有第 2 个 cohort 有样本
     periods = gr._periods(samples, close, cal)
     assert periods[0]["n"] == 0
     assert periods[0]["benchmark_return"] == pytest.approx(0.10)   # cal[0] → cal[10]
     assert periods[2]["n"] == 0
-    assert periods[2]["benchmark_return"] == pytest.approx(0.20)   # cal[20] → cal[29]
+    assert periods[2]["benchmark_return"] == pytest.approx(0.20)   # cal[20] → extra[0]
     assert periods[2]["benchmark_return"] is not None
 
 
@@ -641,20 +653,32 @@ def test_a_finder_site_runs_research_steps():
     assert "generate_research" in src
 
 
+def _research_helper_body():
+    import re
+    src = (ROOT / "a-finder.sh").read_text(encoding="utf-8")
+    m = re.search(r"^ensure_research_snapshot\(\) \{(.*?)^\}", src, re.S | re.M)
+    assert m, "ensure_research_snapshot 函数体找不到"
+    return m.group(1)
+
+
 def test_a_finder_site_orders_index_research_before_export():
     """顺序：指数同步 → 研究快照 → export。
 
     export_json.py 在 out/data/research.json 已存在时保留它（缺失时才从
     仓库默认快照兜底），所以先在同一个 $out 里生成新快照再导出是安全的。
+    两步 2026-12-24 起抽到 ensure_research_snapshot（cmd_site / cmd_refresh 共用）。
     """
     body = _cmd_site_body()
-    index_at = body.index('run_py "$ROOT_DIR/scripts/sync_index_prices.py"')
-    research_at = body.index('run_py "$ROOT_DIR/scripts/generate_research.py"')
-    export_at = body.index('run_py "$ROOT_DIR/export_json.py"')
-    assert index_at < research_at < export_at
+    helper = _research_helper_body()
+    index_at = helper.index('run_py "$ROOT_DIR/scripts/sync_index_prices.py"')
+    research_at = helper.index('run_py "$ROOT_DIR/scripts/generate_research.py"')
+    assert index_at < research_at
+    call = 'ensure_research_snapshot "$db" "$out"'
+    assert call in body
+    assert body.index(call) < body.index('run_py "$ROOT_DIR/export_json.py"')
 
-    idx_seg = body[index_at:research_at]
-    res_seg = body[research_at:body.index('echo "[6/7]', research_at)]
+    idx_seg = helper[index_at:research_at]
+    res_seg = helper[research_at:]
     assert '--db "$db"' in idx_seg
     assert '--db "$db"' in res_seg
     assert '--out "$out/data/research.json"' in res_seg
@@ -663,6 +687,19 @@ def test_a_finder_site_orders_index_research_before_export():
     assert "return 1" in res_seg
     assert "ERROR" in res_seg
     assert "WARN" not in res_seg, "generate_research 失败不许再降级成 WARN 继续导出"
+
+
+def test_a_finder_refresh_also_runs_research_steps():
+    """cmd_refresh 是另一条可 --push 的入口：不能绕过指数基准 + 研究快照。"""
+    import re
+    src = (ROOT / "a-finder.sh").read_text(encoding="utf-8")
+    m = re.search(r"^cmd_refresh\(\) \{(.*?)^\}", src, re.S | re.M)
+    assert m, "cmd_refresh 函数体找不到"
+    body = m.group(1)
+    call = 'ensure_research_snapshot "$db" "$out"'
+    assert call in body
+    assert body.index(call) < body.index('run_py "$ROOT_DIR/export_json.py"')
+    assert "|| return 1" in body[body.index(call):body.index(call) + 80]
 
 
 def test_weekly_workflow_generates_research():
@@ -727,3 +764,45 @@ def test_daily_audit_workflow_syncs_index_and_research_before_export():
     # 发布 step 也要显式依赖研究步骤成功
     deploy_step_at = text.index("- name: 部署 gh-pages")
     assert "steps.research.outcome == 'success'" in text[deploy_step_at:deploy_step_at + 400]
+
+
+# ---------- 2026-12-24 五轴 code review 的 Required 回归锁 ----------
+
+
+def test_missing_whole_day_of_holdout_fails_data_quality_and_warns(tmp_path, monkeypatch):
+    """整天缺失的行情（日期不在 ctx.daily_coverage 字典里）也必须让 gate1 FAIL + warning。
+
+    ⚠️ 旧实现只遍历 ctx.daily_coverage 的 key ⇒ 缺的那天不在字典里 ⇒ 看不见缺口。
+    """
+    import generate_research as gr
+    days = gr._expected_holdout_days()
+    assert len(days) >= 20, "需要真实交易日历（chinese_calendar）"
+    missing = days[len(days) // 2]
+    ctx = _mk_ctx([_mk_sample(days[0], 0.01)], days)
+    ctx.daily_coverage = {d: 300 for d in days if d != missing}
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    s = payload["strategies"][0]
+    g1 = next(g for g in s["gates"] if g["id"] == "data_quality")
+    assert g1["result"] == "FAIL"
+    assert any(w["date"] == missing and "缺失" in w["issue"]
+               for w in payload["data_warnings"])
+
+
+def test_stock_excess_uses_same_holding_window():
+    """_stock_excess 必须比「同持有期」指数收益 —— 用当日指数收益是原坑。"""
+    import generate_research as gr
+    s = _mk_sample("2026-09-08", 0.05, exit_date="2026-09-18")
+    close = {"2026-09-08": 100.0, "2026-09-18": 110.0}   # 同持有期基准 = +10%
+    # 5% < 10% ⇒ 不算赢。若错用当日指数（0%）会算成 1.0。
+    assert gr._stock_excess([s], close) == 0.0
+
+
+def test_generate_refuses_missing_db(tmp_path):
+    """不存在的 --db 不能建空库后 rc=0（那样 a-finder.sh 的 fail-closed 被绕过）。"""
+    import generate_research as gr
+    missing = tmp_path / "nope.db"
+    out = tmp_path / "research.json"
+    rc = gr.generate(str(missing), str(out))
+    assert rc != 0
+    assert not missing.exists(), "不得凭空建一个空库"
+    assert not out.exists()

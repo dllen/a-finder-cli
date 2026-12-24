@@ -15,9 +15,11 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from db_repository import (
+    fetch_market_regime,
     get_index_series,
     get_judged_pick_samples,
     load_champion_config,
+    mixed_adj_basis_dates,
 )
 
 
@@ -85,10 +87,9 @@ def _load_context(conn: sqlite3.Connection, db_path: str) -> ResearchContext:
     # 1) 基准指数 —— 复用 db_repository（缺表/空表都返回 []）
     ctx.benchmark = get_index_series(conn)
 
-    # 2) 市场状态
+    # 2) 市场状态 —— 复用 db_repository（缺表返回 {}；不再在本模块重写这条 SQL）
     ctx.regime_by_date = {
-        str(r["date"]): str(r["regime"])
-        for r in _safe(conn, "SELECT date, regime FROM market_regime_daily")
+        str(k): str(v) for k, v in fetch_market_regime(conn).items()
     }
 
     # 3) 已判定样本 —— 「已判定」的唯一定义在 get_judged_pick_samples：
@@ -123,14 +124,8 @@ def _load_context(conn: sqlite3.Connection, db_path: str) -> ResearchContext:
         ctx.daily_coverage[str(r["trade_date"])] = int(r["c"])
     ctx.data_through = max(ctx.daily_coverage) if ctx.daily_coverage else ""
 
-    # NULL / '' 都按 'none' 算（与 get_adj_basis_breakdown 同一口径）——
-    # 只把 NULL 滤掉就会漏掉「NULL + qfq」这种真实混口径。
-    for r in _safe(conn, """
-        SELECT trade_date FROM daily_prices
-        GROUP BY trade_date
-        HAVING COUNT(DISTINCT COALESCE(NULLIF(adj_basis, ''), 'none')) > 1
-    """):
-        ctx.adj_basis_mixed_dates.append(str(r["trade_date"]))
+    # 混口径判据只有一份：db_repository.mixed_adj_basis_dates（NULL / '' 都按 none）。
+    ctx.adj_basis_mixed_dates = mixed_adj_basis_dates(conn)
 
     # 6) 榜单日期
     ctx.pick_dates = [str(r["date"]) for r in _safe(

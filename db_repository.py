@@ -562,7 +562,7 @@ def get_adj_basis_breakdown(
     :return: ``[(adj_basis, trade_date, 行数), ...]``，按口径、日期升序
     """
     sql = (
-        "SELECT COALESCE(adj_basis, 'none') AS b, trade_date, COUNT(*) "
+        "SELECT COALESCE(NULLIF(adj_basis, ''), 'none') AS b, trade_date, COUNT(*) "
         "FROM daily_prices "
     )
     params: List[str] = []
@@ -1634,6 +1634,25 @@ def universe_version(conn: sqlite3.Connection) -> str:
     return "sha256:" + hashlib.sha256(",".join(codes).encode()).hexdigest()[:16]
 
 
+def mixed_adj_basis_dates(conn: sqlite3.Connection) -> List[str]:
+    """复权口径混用的交易日（空口径按 ``none`` 计，升序）。
+
+    ⚠️ **唯一**的混口径判据 —— ``research/loader.py`` 与 ``dataset_version()``
+    都调它。用 ``COALESCE(NULLIF(adj_basis, ''), 'none')``：NULL 与 '' 都算 none；
+    只用 ``COALESCE(adj_basis, 'none')`` 会把 '' 当成第三种口径。
+    """
+    try:
+        rows = conn.execute(
+            "SELECT trade_date FROM daily_prices "
+            "GROUP BY trade_date "
+            "HAVING COUNT(DISTINCT COALESCE(NULLIF(adj_basis, ''), 'none')) > 1 "
+            "ORDER BY trade_date"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    return [str(r[0]) for r in rows]
+
+
 def dataset_version(conn: sqlite3.Connection) -> str:
     """行情库指纹：最新日 + 覆盖只数 + 行数 + 复权口径混合天数。
 
@@ -1645,13 +1664,9 @@ def dataset_version(conn: sqlite3.Connection) -> str:
         row = conn.execute(
             "SELECT MAX(trade_date), COUNT(DISTINCT code), COUNT(*) FROM daily_prices"
         ).fetchone()
-        mixed = conn.execute(
-            "SELECT COUNT(*) FROM (SELECT trade_date FROM daily_prices "
-            "GROUP BY trade_date "
-            "HAVING COUNT(DISTINCT COALESCE(NULLIF(adj_basis, ''), 'none')) > 1)"
-        ).fetchone()[0]
     except sqlite3.OperationalError:
         return ""
+    mixed = len(mixed_adj_basis_dates(conn))
     parts = [str(x) for x in (row[0] if row else "", row[1] if row else 0,
                                row[2] if row else 0, mixed)]
     return "sha256:" + hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]

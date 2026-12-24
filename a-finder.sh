@@ -143,6 +143,35 @@ push_site_to_ghpages() {
   echo "✅ gh-pages 已更新 -> $commit"
 }
 
+# 研究页的两步（指数基准 + 研究快照）—— cmd_site 与 cmd_refresh 共用。
+# ⚠️ 2026-12-24 审查：cmd_refresh 曾漏掉这两步 ⇒ export_json 会保留旧的
+#    research.json（有则保留）或删掉 research.html（无则删）⇒ 发布旧研究页 /
+#    线上 /research 404。两条可 --push 的入口必须走同一个函数。
+# 返回非 0 = 研究快照生成失败 ⇒ 调用方必须中止导出/发布（fail-closed）。
+ensure_research_snapshot() {
+  local db="$1" out="$2"
+
+  # [4/7] 真实沪深300 指数收盘价是研究页「超额收益」的基准（index_prices 表）。
+  #       拿不到指数只是没有超额结论，不能拖停整站导出。
+  echo "  同步沪深300 指数（研究页的超额基准）..."
+  run_py "$ROOT_DIR/scripts/sync_index_prices.py" --db "$db" \
+    || echo "WARN: 指数同步失败 —— 研究页的超额指标将不可得（不算错，但没结论）" >&2
+
+  # [5/7] 策略研究快照：--out 必须落到 export 的同一个 $out 目录里。
+  #       export_json.py 在 out/data/research.json 已存在时**保留**它
+  #       （仅在缺失时才从仓库默认 site/data 兜底拷贝）⇒ 先 generate 再 export，
+  #       刚生成的新快照不会被覆盖；顺序反过来 export 时文件还不存在，
+  #       research.html 就不会渲染。所以这两步的先后不能交换。
+  # ⚠️ fail-closed：生成失败必须中止导出/发布 —— 快照缺失时 export 会删掉
+  #    旧的 research.html，发布出去就是线上 /research 404。
+  echo "  生成策略研究快照..."
+  if ! run_py "$ROOT_DIR/scripts/generate_research.py" --db "$db" \
+      --out "$out/data/research.json"; then
+    echo "ERROR: 研究快照生成失败 —— 中止导出/发布（否则会删掉 /research，线上 404）" >&2
+    return 1
+  fi
+}
+
 cmd_site() {
   # 用法: a-finder.sh site [DB] [TOP] [OUT] [--push] [--no-cb]
   # 全流程：sync-incremental → cb-picks（可 --no-cb 跳过）→ 市场状态日表
@@ -215,25 +244,11 @@ except Exception:
     || echo "WARN: 市场状态同步失败，继续（分层统计会整层退回策略层）" >&2
 
   # ---- 研究页数据（Task 17）：两步都必须在 export_json 之前 ----
-  # [4/7] 真实沪深300 指数收盘价是研究页「超额收益」的基准（index_prices 表）。
-  #       拿不到指数只是没有超额结论，不能拖停整站导出。
+  # [4/7] 指数基准 + [5/7] 研究快照 —— 与 cmd_refresh 共用 ensure_research_snapshot
+  # （fail-closed：研究快照生成失败 ⇒ return 1 中止导出/发布）。
   echo "[4/7] 同步沪深300 指数（研究页的超额基准）..."
-  run_py "$ROOT_DIR/scripts/sync_index_prices.py" --db "$db" \
-    || echo "WARN: 指数同步失败 —— 研究页的超额指标将不可得（不算错，但没结论）" >&2
-
-  # [5/7] 策略研究快照：--out 必须落到 export 的同一个 $out 目录里。
-  #       export_json.py 在 out/data/research.json 已存在时**保留**它
-  #       （仅在缺失时才从仓库默认 site/data 兜底拷贝）⇒ 先 generate 再 export，
-  #       刚生成的新快照不会被覆盖；顺序反过来 export 时文件还不存在，
-  #       research.html 就不会渲染。所以这两步的先后不能交换。
-  # ⚠️ fail-closed：生成失败必须中止导出/发布 —— 快照缺失时 export 会删掉
-  #    旧的 research.html，发布出去就是线上 /research 404。
   echo "[5/7] 生成策略研究快照..."
-  if ! run_py "$ROOT_DIR/scripts/generate_research.py" --db "$db" \
-      --out "$out/data/research.json"; then
-    echo "ERROR: 研究快照生成失败 —— 中止导出/发布（否则会删掉 /research，线上 404）" >&2
-    return 1
-  fi
+  ensure_research_snapshot "$db" "$out" || return 1
 
   # ⚠️ 2026-11-05：「交易计划」「持仓组合」已下线（用户要求），
   # 不再跑 plan build / build-all / --backfill（CLI 子命令也已删除）。
@@ -330,6 +345,9 @@ cmd_refresh() {
     --gap-fill --concurrency 8 --rate 8 --retries 1 || echo "行情补齐失败，继续执行"
 
   # ⚠️ 2026-11-05：交易计划已下线，不再回补 plan（CLI 子命令已删除）。
+  # 研究页（2026-12-24 审查修复）：cmd_refresh 以前漏了这两步 ⇒ 会发布旧 research.json
+  # 或让 export 删掉 research.html（线上 /research 404）。与 cmd_site 共用同一函数。
+  ensure_research_snapshot "$db" "$out" || return 1
   echo "[3/3] 导出网站数据到 $out..."
   run_py "$ROOT_DIR/export_json.py" --db "$db" --out "$out"
 
