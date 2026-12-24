@@ -226,10 +226,14 @@ except Exception:
   #       （仅在缺失时才从仓库默认 site/data 兜底拷贝）⇒ 先 generate 再 export，
   #       刚生成的新快照不会被覆盖；顺序反过来 export 时文件还不存在，
   #       research.html 就不会渲染。所以这两步的先后不能交换。
+  # ⚠️ fail-closed：生成失败必须中止导出/发布 —— 快照缺失时 export 会删掉
+  #    旧的 research.html，发布出去就是线上 /research 404。
   echo "[5/7] 生成策略研究快照..."
-  run_py "$ROOT_DIR/scripts/generate_research.py" --db "$db" \
-    --out "$out/data/research.json" \
-    || echo "WARN: 研究快照生成失败 —— /research 页会显示「加载失败」" >&2
+  if ! run_py "$ROOT_DIR/scripts/generate_research.py" --db "$db" \
+      --out "$out/data/research.json"; then
+    echo "ERROR: 研究快照生成失败 —— 中止导出/发布（否则会删掉 /research，线上 404）" >&2
+    return 1
+  fi
 
   # ⚠️ 2026-11-05：「交易计划」「持仓组合」已下线（用户要求），
   # 不再跑 plan build / build-all / --backfill（CLI 子命令也已删除）。

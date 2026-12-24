@@ -293,18 +293,18 @@ jobs:
       # 研究快照先写到 site/data：export_json.py 在 out/data/research.json
       # 已存在时**保留**它（仅缺失时才从仓库默认快照兜底）⇒ 先 generate 再 export
       # 才不会用旧快照覆盖新快照，也才能渲染 research.html。
+      # ⚠️ fail-closed：生成失败 step 直接红；export 的 if 也依赖本 step 成功，
+      #    绝不导出一个缺快照（进而被删 research.html）的站。
       - name: 生成策略研究快照
+        id: research
         if: always() && steps.trade-day.outputs.is_trade_day == 'true' && steps.plan.outputs.run == 'true'
         run: |
-          set -uo pipefail
-          python3 scripts/generate_research.py --db hs300.db --out site/data/research.json || {
-            echo "::warning::研究快照生成失败 —— /research 页会显示「加载失败」"
-            echo "::warning::研究快照生成失败" >> "$GITHUB_STEP_SUMMARY"
-          }
+          set -euo pipefail
+          python3 scripts/generate_research.py --db hs300.db --out site/data/research.json
 
       - name: 导出静态站 + 校验产物
         id: export
-        if: always() && steps.trade-day.outputs.is_trade_day == 'true' && steps.plan.outputs.run == 'true'
+        if: always() && steps.trade-day.outputs.is_trade_day == 'true' && steps.plan.outputs.run == 'true' && steps.research.outcome == 'success'
         env:
           EXPECT: ${{ steps.trade-day.outputs.today_bj }}
         run: |

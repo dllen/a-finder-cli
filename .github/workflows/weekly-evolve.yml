@@ -142,14 +142,13 @@ jobs:
 
       # 策略研究快照（Task 17）：除写出 site/data/research.json 外还会
       # INSERT research_snapshots ⇒ 必须在**保存谱系之前**跑，快照行才进谱系。
+      # ⚠️ fail-closed：生成失败让本 step 失败（不再 || warning 吞掉）；
+      #    后续 always() 的瘦身/保存谱系步骤照常跑。
       - name: 生成策略研究快照
         if: always()
         run: |
-          set -uo pipefail
-          python3 scripts/generate_research.py --db hs300.db --out site/data/research.json || {
-            echo "::warning::研究快照生成失败 —— /research 页会显示「加载失败」"
-            echo "::warning::研究快照生成失败" >> "$GITHUB_STEP_SUMMARY"
-          }
+          set -euo pipefail
+          python3 scripts/generate_research.py --db hs300.db --out site/data/research.json
 
       - name: 瘦身库（trade_plan 是派生表，可重算）
         id: slim

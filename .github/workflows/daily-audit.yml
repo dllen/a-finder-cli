@@ -296,18 +296,18 @@ jobs:
 
       # 先写 site/data/research.json 再 export：export_json 在目标已有快照时
       # 保留它（缺失才兜底），否则不会渲染 research.html。
+      # ⚠️ fail-closed：生成失败 step 直接红；export/发布都显式依赖本 step 成功，
+      #    绝不发布一个缺 research.json 的站（线上 /research 会变 404）。
       - name: 生成策略研究快照
+        id: research
         if: steps.recheck.outputs.recheck_rc == '0'
         run: |
-          set -uo pipefail
-          python3 scripts/generate_research.py --db hs300.db --out site/data/research.json || {
-            echo "::warning::研究快照生成失败 —— /research 页会显示「加载失败」"
-            echo "::warning::研究快照生成失败" >> "$GITHUB_STEP_SUMMARY"
-          }
+          set -euo pipefail
+          python3 scripts/generate_research.py --db hs300.db --out site/data/research.json
 
       - name: 导出修复后的数据（仅在复检干净时）
         id: export
-        if: steps.recheck.outputs.recheck_rc == '0'
+        if: steps.recheck.outputs.recheck_rc == '0' && steps.research.outcome == 'success'
         env:
           EXPECT: ${{ steps.trade-day.outputs.today_bj }}
         run: |
@@ -331,7 +331,7 @@ jobs:
           fi
 
       - name: 部署 gh-pages（仅在导出校验通过时）
-        if: steps.export.outcome == 'success'
+        if: steps.export.outcome == 'success' && steps.research.outcome == 'success'
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

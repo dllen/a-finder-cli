@@ -600,13 +600,15 @@ def test_a_finder_site_orders_index_research_before_export():
     assert index_at < research_at < export_at
 
     idx_seg = body[index_at:research_at]
-    res_seg = body[research_at:export_at]
+    res_seg = body[research_at:body.index('echo "[6/7]', research_at)]
     assert '--db "$db"' in idx_seg
     assert '--db "$db"' in res_seg
     assert '--out "$out/data/research.json"' in res_seg
-    # 失败只告警不中止（与 market regime / cb-picks 同样的容错约定）
+    # 指数同步是 best-effort；研究快照 fail-closed —— 失败必须中止导出
     assert "||" in idx_seg and "WARN" in idx_seg
-    assert "||" in res_seg and "WARN" in res_seg
+    assert "return 1" in res_seg
+    assert "ERROR" in res_seg
+    assert "WARN" not in res_seg, "generate_research 失败不许再降级成 WARN 继续导出"
 
 
 def test_weekly_workflow_generates_research():
@@ -619,6 +621,12 @@ def test_weekly_workflow_generates_research():
     assert text.index("sync_index_prices.py") < text.index("generate_research")
     # 快照会写入 research_snapshots 表 ⇒ 必须在保存谱系之前
     assert text.index("generate_research") < text.index("保存谱系到 release")
+    # 研究快照生成失败必须让 step 失败（不再 || warning 吞掉）
+    research_at = text.index("generate_research.py")
+    research_step_at = text.rindex("- name: 生成策略研究快照", 0, research_at)
+    research_step = text[research_step_at:text.index("瘦身库（trade_plan 是派生表", research_at)]
+    assert "set -euo pipefail" in research_step
+    assert "::warning::" not in research_step
 
 
 def test_deploy_site_workflow_syncs_index_and_research_before_export():
@@ -627,9 +635,16 @@ def test_deploy_site_workflow_syncs_index_and_research_before_export():
     index_at = text.index("sync_index_prices.py")
     research_at = text.index("generate_research.py")
     assert index_at < research_at < export_at
-    # 两步都容错：外部指数源失败不该让已经同步好的当天站点不发布
-    assert "::warning::" in text[index_at:research_at]
-    assert "::warning::" in text[research_at:export_at]
+    index_step_at = text.rindex("- name: 同步沪深300 指数", 0, index_at)
+    research_step_at = text.rindex("- name: 生成策略研究快照", 0, research_at)
+    export_step_at = text.index("- name: 导出静态站 + 校验产物")
+    # 指数同步容错
+    assert "::warning::" in text[index_step_at:research_step_at]
+    # 研究快照 fail-closed：step 不能吞异常，export 的 if 也要看它的 outcome
+    assert "id: research" in text[research_step_at:export_step_at]
+    assert "set -euo pipefail" in text[research_step_at:export_step_at]
+    assert "::warning::" not in text[research_step_at:export_step_at]
+    assert "steps.research.outcome == 'success'" in text[export_step_at:export_at]
 
 
 def test_daily_audit_workflow_syncs_index_and_research_before_export():
@@ -648,6 +663,13 @@ def test_daily_audit_workflow_syncs_index_and_research_before_export():
         "daily-audit 的指数/研究两步必须和 export 用同一个 recheck_rc 条件"
     )
     assert gate in text[export_step_at:export_at]
-    # 两步都容错：外部指数源失败不该让当天已修好的站点不发布
+    # 指数同步容错
     assert "::warning::" in text[index_step_at:research_step_at]
-    assert "::warning::" in text[research_step_at:export_step_at]
+    # 研究快照 fail-closed：失败要让 export 被跳过（不能还是 always 绿着发布）
+    assert "id: research" in text[research_step_at:export_step_at]
+    assert "set -euo pipefail" in text[research_step_at:export_step_at]
+    assert "::warning::" not in text[research_step_at:export_step_at]
+    assert "steps.research.outcome == 'success'" in text[export_step_at:export_at]
+    # 发布 step 也要显式依赖研究步骤成功
+    deploy_step_at = text.index("- name: 部署 gh-pages")
+    assert "steps.research.outcome == 'success'" in text[deploy_step_at:deploy_step_at + 400]
