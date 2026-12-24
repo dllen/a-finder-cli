@@ -1338,7 +1338,7 @@ Layered modules (top-level flat modules + a few packages):
 - `scripts/generate_research.py` — 产出 research.json + `research_snapshots`
 - `scripts/sync_index_prices.py` — 指数落库
 - `static/js/research.js` + `templates/research.html` + `static/css/research.css` — 页面
-- `tests/test_research_*.py` — 9 个测试文件
+- `tests/test_research_*.py` — 12 个测试文件
 
 ## 已知不可得（一期不做，第二期前置）
 
@@ -1347,8 +1347,11 @@ Layered modules (top-level flat modules + a few packages):
 | 概率校准（上游 §8） | 无预测模型 |
 | 行业分层 | 行业分类 0/331 |
 | 容量近似 | 无市值字段 |
-| 换手率 | 无调仓记录 |
 | 基本面时点验证 | `fundamentals` 无 `available_at`（单日快照） |
+
+> 换手率 / 交易成本**不是**不可得：`scripts/generate_research.py::_turnover_cost`
+> 用 `ctx.portfolios`（`daily_picks` 逐日持仓）差分算出「按调仓日平均」，
+> 已进评分（换手、成本子项）。
 
 ## 状态徽章颜色
 
@@ -1359,6 +1362,7 @@ Layered modules (top-level flat modules + a few packages):
 
 以下为 review 记录，**已决定不在本期修**：
 
+- **`strategy_registry` / `strategy_state_transitions` 两张表建了但从未写入**（一期只写 `research_snapshots`）—— 状态每次由 `derive_state` 重算写进 JSON；要落库需在 `generate()` 里补写。
 - **daily-audit 的 briefing 归档风险**：`daily-audit.yml` 的 export 从 fresh checkout 出发（`data/briefing-input*.json` 被 gitignore），export 会删 `briefing.html` ⇒ 该 workflow 发布时可能丢掉整份简报数据（研究页的步骤本轮已补进 daily-audit）。
 - **`ma_backtest.py` 股票端仍按位置截断**（不是按日期）⇒ 298 只里只有约 1/3 的日期向量与全局交易日网格逐位一致（基准一侧已按日期对齐）；股票端日期对齐是更深的既有缺陷。
 - `ma_backtest.py` `benchmark_missing_days>0` 时 excess 是「全窗口策略 vs 有效日基准」的不同期间比较。

@@ -86,6 +86,22 @@ def test_template_has_all_render_targets_and_js_hook():
     assert re.search(r'<section[^>]*id="research-warnings"[^>]*aria-live="polite"', html)
 
 
+def test_template_notes_thresholds_are_v1_initial_values():
+    """spec §13.6：阈值是 v1 初值，页面必须注明。"""
+    html = RESEARCH_HTML.read_text(encoding="utf-8")
+    assert "v1 初值" in html
+    assert "依据首轮基准分布制定" in html
+    assert "可版本化调整" in html
+
+
+def test_template_notes_holding_period_extension():
+    """spec §7.2：本期只有 10 日口径，20/60/120/250 日是第二期扩展。"""
+    html = RESEARCH_HTML.read_text(encoding="utf-8")
+    assert "10 个交易日" in html
+    assert "20/60/120/250 日" in html
+    assert "第二期扩展" in html
+
+
 def _oklch_luminance(value: str) -> float:
     match = re.search(r"oklch\(\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s*\)", value)
     assert match, f"不是 oklch(...) 值: {value}"
@@ -663,6 +679,57 @@ def test_research_js_dom_null_rank_renders_dash(tmp_path):
                 if "零覆盖丙" in chunk)
     assert "排名 —" in card
     assert "排名 null" not in card
+
+
+def test_research_js_dom_ineligible_strategy_never_shows_rank(tmp_path):
+    """spec §8.3 第 1 条：ineligible 的策略不得显示数字排名（旧产物也兜底）。"""
+    payload = json.loads(json.dumps(_research_payload()))
+    target = next(s for s in payload["strategies"]
+                  if s["display_name"] == "高覆盖甲")
+    assert target["score"]["rank"] == 1            # 旧产物里还带着数字 rank
+    target["gate_summary"] = {"eligible": False, "fail": 1}
+    rendered = _run_research_dom(tmp_path, payload=payload)
+    overview = rendered["containers"]["research-overview"]
+    card = next(chunk for chunk in overview.split('<div class="strategy-card">')
+                if "高覆盖甲" in chunk)
+    assert "排名 —" in card
+    assert "排名 1" not in card
+    # eligible 的兄弟策略仍然显示数字排名
+    other = next(chunk for chunk in overview.split('<div class="strategy-card">')
+                 if "高覆盖乙" in chunk)
+    assert "排名 2" in other
+
+
+def test_research_js_dom_cost_note_shown_when_cost_has_value(tmp_path):
+    """spec：cost 有值时也必须看到「按当前费率回填历史」的口径说明。"""
+    payload = json.loads(json.dumps(_research_payload()))
+    target = next(s for s in payload["strategies"]
+                  if s["display_name"] == "高覆盖甲")
+    assert target["risk"]["cost"] is not None
+    note = "按当前费率回填历史（已知近似）"
+    target["risk"]["cost_note"] = note
+    rendered = _run_research_dom(tmp_path, payload=payload)
+    metrics = rendered["containers"]["research-metrics"]
+    row = next(chunk for chunk in metrics.split("<tr>") if "高覆盖甲" in chunk)
+    assert note in row
+    assert 'class="metric-note"' in row
+
+
+def test_research_js_dom_expanded_row_shows_caveat(tmp_path):
+    """spec §13.4：基本面策略的样本外 caveat 必须出现在展开行里。"""
+    payload = json.loads(json.dumps(_research_payload()))
+    target = next(s for s in payload["strategies"]
+                  if s["display_name"] == "高覆盖甲")
+    note = "基本面因子为 2026-10-25 单日快照，准封存区间内未更新 ⇒ 样本外结论降级"
+    target["caveats"] = [note]
+    rendered = _run_research_dom(tmp_path, payload=payload)
+    gates = rendered["containers"]["research-gates"]
+    start = gates.index('id="dim-高覆盖甲"')
+    # 展开行里先有一个内层维度表（也有 </tr>）⇒ 用下一条 dim-detail 做边界
+    nxt = gates.find('<tr class="dim-detail"', start + 1)
+    detail = gates[start:] if nxt == -1 else gates[start:nxt]
+    assert note in detail
+    assert "dim-detail__caveat" in detail
 
 
 def test_research_js_dom_zero_coverage_ignores_numeric_total(tmp_path):

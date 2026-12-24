@@ -14,6 +14,10 @@
   </header>
 
   <section id="research-meta" class="research-meta" aria-live="polite"></section>
+  <p class="section-note">
+    门槛与评分阈值为 <strong>v1 初值</strong>，依据首轮基准分布制定，可版本化调整
+    （集中在 <code>research/thresholds.py</code>）。
+  </p>
   <section id="research-warnings" class="research-warnings" aria-live="polite"></section>
 
   <section class="section" aria-labelledby="research-overview-title">
@@ -28,7 +32,8 @@
     <div class="section-head">
       <h2 id="research-gates-title">② 门槛与评分</h2>
       <p class="section-note">
-        门槛只有 <strong>FAIL</strong> 排除出排名；<strong>◐</strong> 表示部分子项不可得。
+        <strong>eligible=true</strong>（门槛无 <strong>FAIL</strong>）的策略才进排名；
+        <strong>◐</strong> 表示部分子项不可得。
         点行展开看 5 个维度的分项与原始值。
       </p>
     </div>
@@ -38,7 +43,10 @@
   <section class="section" aria-labelledby="research-metrics-title">
     <div class="section-head">
       <h2 id="research-metrics-title">③ 胜率与风险</h2>
-      <p class="section-note">持有周期 10 个交易日。「超额」以真实沪深300 为基准。</p>
+      <p class="section-note">
+        持有周期 10 个交易日（本期仅 10 日口径；20/60/120/250 日为第二期扩展，
+        需要新的标注器与更长样本）。「超额」以真实沪深300 为基准。
+      </p>
     </div>
     <div id="research-metrics"></div>
   </section>

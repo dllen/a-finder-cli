@@ -406,7 +406,10 @@ def build_payload(db_path: str) -> dict:
         gates_by_sid[d.strategy_id] = gr
 
     # ---- 打分 ----
-    scores = score_all(metrics_by_sid, raw_by_subitem)
+    # spec §8.3 第 1 条：**先按门槛** —— 只有 eligible=true 的策略才进排名。
+    # 门槛不通过的策略仍保留总分/覆盖度（失败策略保留记录，§13.8），但不占名次。
+    eligible_by_sid = {sid: gates_by_sid[sid].eligible for sid in gates_by_sid}
+    scores = score_all(metrics_by_sid, raw_by_subitem, eligible=eligible_by_sid)
 
     # ---- 组装 ----
     strategies = []
@@ -460,7 +463,11 @@ def build_payload(db_path: str) -> dict:
                 "coverage_group": sc["coverage_group"],
                 # coverage==0 的策略没有有效总分；按 0 分算出的组内排名同样
                 # 是伪排名（页面会显示「不可得」却还挂着「排名 1」）⇒ None。
-                "rank": None if sc["coverage"] == 0 else sc.get("rank"),
+                # 门槛不通过（eligible=false）同理：**不进排名**（spec §8.3 第 1 条）。
+                # score_all 已按 eligible 过滤，这里再兜一层，保证产物里线上
+                # 永远不可能出现「ineligible 却带数字 rank」。
+                "rank": (None if sc["coverage"] == 0 or not gr.eligible
+                         else sc.get("rank")),
                 "dimensions": sc["dimensions"],
             },
             "win_rates": {

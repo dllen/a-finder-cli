@@ -196,6 +196,28 @@ def test_score_all_zero_coverage_has_no_rank():
     assert out["s1"]["rank"] == 1
 
 
+def test_score_all_ineligible_strategy_has_no_rank():
+    """spec §8.3 第 1 条：先按门槛 —— eligible=false 不排名，也不占名额。"""
+    m = _metrics()
+    raw = {name: {"s1": 20.0, "s2": 10.0, "s3": 5.0} for name in AVAILABLE}
+    out = score_all({"s1": m, "s2": m, "s3": m}, raw,
+                    eligible={"s1": False, "s2": True, "s3": True})
+    # s1 的总分最高，但门槛没过 ⇒ 不进排名；其余策略名次顺延（不留空号）
+    assert out["s1"]["total"] > out["s2"]["total"]
+    assert out["s1"]["rank"] is None
+    assert out["s2"]["rank"] == 1
+    assert out["s3"]["rank"] == 2
+
+
+def test_score_all_eligible_not_given_keeps_old_behavior():
+    """不传 eligible（纯评分层调用）⇒ 与旧语义一致：按覆盖度分组全排名。"""
+    m = _metrics()
+    raw = {name: {"s1": 20.0, "s2": 10.0} for name in AVAILABLE}
+    out = score_all({"s1": m, "s2": m}, raw)
+    assert out["s1"]["rank"] == 1
+    assert out["s2"]["rank"] == 2
+
+
 def test_coverage_group_boundaries():
     assert coverage_group(0.75) == "高覆盖"
     assert coverage_group(0.60) == "中覆盖"

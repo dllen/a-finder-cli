@@ -45,9 +45,27 @@ function groupOf(s) {
   return Object.prototype.hasOwnProperty.call(COVERAGE_ORDER, g) ? g : '低覆盖';
 }
 
-function rankOf(s) {
+// spec §8.3 第 1 条：eligible=false 的策略不进排名。导出层已把 rank 置 null，
+// 但旧产物 / 缓存里可能还带着数字 ⇒ 页面也认 gate_summary.eligible，兜一层。
+function isEligible(s) {
+  const g = s.gate_summary;
+  return !(g && g.eligible === false);
+}
+
+function rankValue(s) {
+  if (!isEligible(s)) return null;
   const r = s.score && s.score.rank;
-  return (typeof r === 'number' && Number.isFinite(r)) ? r : 999;
+  return (typeof r === 'number' && Number.isFinite(r)) ? r : null;
+}
+
+function rankOf(s) {
+  const r = rankValue(s);
+  return r === null ? 999 : r;
+}
+
+function rankText(s) {
+  const r = rankValue(s);
+  return r === null ? '—' : String(r);
 }
 
 // 共用 comparator：先覆盖组（高→中→低），组内再按 rank。
@@ -143,7 +161,7 @@ function renderOverview(data) {
       html += '<div class="strategy-card">' +
         `<div class="strategy-card__head"><span class="strategy-card__name">${esc(s.display_name)}</span>` +
         `${stateBadge(s.state)}</div>` +
-        `<div class="strategy-card__family">${esc(s.family)} · 排名 ${sc.rank === undefined || sc.rank === null ? '—' : esc(String(sc.rank))}</div>` +
+        `<div class="strategy-card__family">${esc(s.family)} · 排名 ${esc(rankText(s))}</div>` +
         `<div class="strategy-card__score">${totalCell(s)}<small>${suffix}${pct(sc.coverage)}</small></div>` +
         coverageBar(sc.coverage, data.max_possible_coverage) +
         `<div class="strategy-card__reason">${esc(s.state_reason || '')}</div>` +
@@ -213,7 +231,7 @@ function renderGates(data) {
       `<td class="num">${pct(sc.coverage)}</td>` +
       `<td><button type="button" class="th-sort" data-dim="${esc(s.strategy_id)}"` +
       ` aria-controls="dim-${esc(s.strategy_id)}" aria-expanded="false">展开</button></td></tr>`;
-    // 展开行
+    // 展开行（含 spec §13.4 的 caveat：基本面策略的样本外结论必须带 caveat 标签）
     const dims = sc.dimensions || [];
     html += `<tr class="dim-detail" id="dim-${esc(s.strategy_id)}" hidden><td colspan="11"><table><tbody>` +
       dims.map(d => {
@@ -226,7 +244,11 @@ function renderGates(data) {
           : '';
         return `<tr><td>${esc(DIM_LABEL[d.id] || d.id)}（${pct(d.weight, 0)}）</td>` +
           `<td>${score}</td><td>${pct(d.coverage)}</td><td>${unavail}</td></tr>`;
-      }).join('') + '</tbody></table></td></tr>';
+      }).join('') + '</tbody></table>' +
+      (s.caveats && s.caveats.length
+        ? `<div class="dim-detail__caveat strategy-card__caveat">⚠ ${esc(s.caveats.join('；'))}</div>`
+        : '') +
+      '</td></tr>';
   });
   html += '</tbody></table></div>';
   el('research-gates').innerHTML = html;
@@ -256,6 +278,10 @@ function renderMetrics(data) {
     const reason = sampleReason(s);
     const cal = w.probability_calibration === null || w.probability_calibration === undefined
       ? unavailable(w.calibration_note || reason) : pct(w.probability_calibration);
+    // spec 成本口径红线：cost 有值时也必须能看见「按当前费率回填历史」的说明
+    // （以前只在 cost 为 null 时把 cost_note 当 fallback 显示 ⇒ 有值时永远看不到）。
+    const costNote = r.cost_note
+      ? `<div class="metric-note">${esc(r.cost_note)}</div>` : '';
     html += '<tr>' +
       `<td class="name">${esc(s.display_name)}</td>` +
       `<td class="num">${pct(w.stock_positive, 1, reason)}</td>` +
@@ -271,7 +297,7 @@ function renderMetrics(data) {
       `<td class="num">${num(r.sortino, 2, reason)}</td>` +
       `<td class="num">${num(r.calmar, 2, reason)}</td>` +
       `<td class="num">${pct(r.turnover, 1, reason)}</td>` +
-      `<td class="num">${pct(r.cost, 1, r.cost_note || reason)}</td>` +
+      `<td class="num">${pct(r.cost, 1, reason)}${costNote}</td>` +
       `<td class="num">${r.capacity === null || r.capacity === undefined
         ? unavailable(r.capacity_note || reason) : pct(r.capacity)}</td></tr>`;
   });

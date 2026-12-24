@@ -181,11 +181,17 @@ def score_one(metrics: Dict, ranks: Dict[str, Dict[str, float]], sid: str) -> Di
 
 
 def score_all(metrics_by_sid: Dict[str, Dict],
-               raw_by_subitem: Dict[str, Dict[str, Optional[float]]]) -> Dict[str, Dict]:
+               raw_by_subitem: Dict[str, Dict[str, Optional[float]]],
+               eligible: Optional[Dict[str, bool]] = None) -> Dict[str, Dict]:
     """给所有策略打分并排名。
 
     raw_by_subitem: {"oos_excess": {"s1": 0.02, "s2": None}, ...}
     —— None 表示该策略该子项不可得，会被 percentile_ranks 跳过。
+
+    eligible: 可选的 {sid: bool} 门槛资格（spec §8.3 **第 1 条：先按门槛**）。
+    只有 eligible=true 的策略才进排名；False 的 rank 恒为 None，且**不占名额**
+    （同组其余策略的名次顺延，不会留下空号）。缺省 None ⇒ 全部视为有资格，
+    只做纯评分层的调用方（测试/工具）不受影响。
     """
     ranks = {name: percentile_ranks(vals) for name, vals in raw_by_subitem.items()}
     out = {}
@@ -199,7 +205,8 @@ def score_all(metrics_by_sid: Dict[str, Dict],
         out[sid]["rank"] = None
     for group in {v["coverage_group"] for v in out.values()}:
         members = [s for s, v in out.items()
-                   if v["coverage_group"] == group and v["coverage"] > 0]
+                   if v["coverage_group"] == group and v["coverage"] > 0
+                   and (eligible is None or eligible.get(s, False))]
         members.sort(key=lambda s: (-out[s]["total"], s))
         for i, sid in enumerate(members, 1):
             out[sid]["rank"] = i

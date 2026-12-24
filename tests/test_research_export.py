@@ -486,9 +486,63 @@ def test_zero_coverage_has_no_rank(tmp_path):
     zero = [s for s in data["strategies"] if s["score"]["coverage"] == 0]
     assert zero
     assert all(s["score"]["rank"] is None for s in zero)
-    nonzero = [s for s in data["strategies"] if s["score"]["coverage"] > 0]
-    assert nonzero
-    assert all(isinstance(s["score"]["rank"], int) for s in nonzero)
+    # 该 fixture 的 holdout 窗口没有已判定样本 ⇒ 门槛 1 FAIL ⇒ 全部 ineligible。
+    # 「有覆盖度」不再是「有排名」的充分条件（spec §8.3 第 1 条：先按门槛）。
+    assert any(s["score"]["coverage"] > 0 for s in data["strategies"])
+    assert all(s["score"]["rank"] is None for s in data["strategies"])
+
+
+def _sample_named(date, outcome, strategy):
+    from research.loader import Sample
+    return Sample(date=date, source="live", code="000001", strategy=strategy,
+                  kind="买入信号", score=1.0, buy=1.0, stop=1.0, target=1.0,
+                  outcome_pct=outcome, win=outcome > 0, exit_reason="time",
+                  exit_date=date)
+
+
+def _eligibility_ctx():
+    """回调买入 eligible（正超额）；RSI超卖 ineligible（负超额）。两者都有覆盖度。"""
+    cal = _cal30()
+    samples = (
+        [_sample_named(cal[i % 30], 0.01, "回调买入") for i in range(120)]
+        + [_sample_named(cal[i % 30], -0.02, "RSI超卖") for i in range(120)]
+    )
+    return _mk_ctx(samples, cal)
+
+
+def test_ineligible_strategy_has_no_numeric_rank(tmp_path, monkeypatch):
+    """P0：eligible=false 的策略不得有数字 rank（即使它有总分 / 覆盖度）。"""
+    payload = _holdout_payload(tmp_path, monkeypatch, _eligibility_ctx())
+    ok = _by_name(payload, "回调买入")
+    bad = _by_name(payload, "RSI超卖")
+    assert ok["gate_summary"]["eligible"] is True
+    assert bad["gate_summary"]["eligible"] is False
+    # 关键：bad 不是 coverage==0 才没有 rank —— 它照样有总分与覆盖度
+    assert bad["score"]["coverage"] > 0
+    assert bad["score"]["total"] is not None
+    assert bad["score"]["rank"] is None
+    # 同组 eligible 的策略仍然有排名（且从 1 开始，没有因为被筛掉的占位而留空号）
+    assert ok["score"]["rank"] == 1
+
+
+def test_every_numeric_rank_requires_eligible(tmp_path, monkeypatch):
+    """导出层的总不变量：带数字 rank ⇒ gate_summary.eligible is True。"""
+    payload = _holdout_payload(tmp_path, monkeypatch, _eligibility_ctx())
+    ranked = [s for s in payload["strategies"] if s["score"]["rank"] is not None]
+    assert ranked, "fixture 必须至少有一个 eligible 的策略拿到 rank"
+    assert all(s["gate_summary"]["eligible"] is True for s in ranked)
+    # 有 eligible、有覆盖度的策略拿到了数字 rank
+    assert any(s["score"]["coverage"] > 0 and s["gate_summary"]["eligible"]
+               for s in ranked)
+
+
+def test_fundamental_strategy_carries_snapshot_caveat(tmp_path):
+    """spec §13.4：基本面策略的样本外结论必须带 caveat 标签。"""
+    import generate_research
+    db = _seed(tmp_path)
+    payload = generate_research.build_payload(str(db))
+    s = _by_name(payload, "医药多因子价值+质量")
+    assert any("基本面" in c and "2026-10-25" in c for c in s["caveats"])
 
 
 def _make_export_db(tmp_path):
