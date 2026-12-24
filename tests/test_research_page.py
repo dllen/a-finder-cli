@@ -736,3 +736,10 @@ def test_research_flask_page_fetch_path_serves_200(tmp_path, monkeypatch):
     assert resp.status_code == 200
     assert resp.get_json() == payload
     assert client.get("/data/research.json").status_code == 404
+
+
+def test_table_js_kind_list_is_data_driven():
+    """table.js 硬编码 4 个 kind ⇒ 「高胜率」组（280/315 个导出文件含它）永远不渲染。"""
+    src = (ROOT / "static" / "js" / "table.js").read_text(encoding="utf-8")
+    assert "'均线', '买入信号', '信号策略', '多因子'" not in src
+    assert "Object.keys(groups)" in src

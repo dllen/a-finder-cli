@@ -46,7 +46,19 @@ export function renderPicksBoard(container, groups, cols, sortState, filterText)
   let anyGroup = false;
   let anyVisible = false;
 
-  ['均线', '买入信号', '信号策略', '多因子'].forEach(kind => {
+  // ⚠️ 2026-12-23：原来硬编码 4 个 kind ⇒「高胜率」组永远不渲染
+  // （实测 280/315 个导出 JSON 含该 kind）。改为**从数据取**，
+  // 并按「买入信号 → 信号策略 → 均线 → 多因子 → 高胜率 → 其余」排序，
+  // 保证既有板块顺序不变、新板块追加在后面。
+  const KIND_ORDER = ['买入信号', '信号策略', '均线', '多因子', '高胜率'];
+  const kinds = Object.keys(groups).sort((a, b) => {
+    const ia = KIND_ORDER.indexOf(a), ib = KIND_ORDER.indexOf(b);
+    if (ia === -1 && ib === -1) return a.localeCompare(b, 'zh-CN');
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  });
+  kinds.forEach(kind => {
     const rs = groups[kind] || [];
     if (!rs.length) return;
     if (!rs.some(r => r.score != null)) return;
