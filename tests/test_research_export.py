@@ -187,3 +187,31 @@ def test_dead_factor_caveat_is_per_strategy(tmp_path, monkeypatch):
     assert "A 是常量因子" in by_name["高股息+低波防御"]["caveats"]
     assert "B 是常量因子" in by_name["医药多因子价值+质量"]["caveats"]
     assert not any("是常量因子" in c for c in by_name["回调买入"]["caveats"])
+
+
+def test_cohorts_slice_the_holdout_trading_calendar_not_sample_dates(tmp_path, monkeypatch):
+    """cohort 边界来自准封存期的**交易日历**（所有策略共享），不是该策略的样本日。"""
+    import datetime as dt
+    import generate_research
+    from research.loader import ResearchContext, Sample
+
+    db = _seed(tmp_path)
+    cal = [(dt.date(2026, 9, 8) + dt.timedelta(days=i)).isoformat()
+           for i in range(30)]                      # 30 个交易日 → 3 个 cohort
+    sample_dates = [cal[0], cal[10], cal[20]]       # 策略只在每个 cohort 的一天有样本
+    samples = [
+        Sample(date=d, source="live", code="000001", strategy="回调买入",
+               kind="买入信号", score=1.0, buy=1.0, stop=1.0, target=1.0,
+               outcome_pct=0.01, win=True, exit_reason="time", exit_date=d)
+        for d in sample_dates
+    ]
+    ctx = ResearchContext(
+        samples=samples,
+        benchmark=[(d, 100.0) for d in cal],
+        daily_coverage={d: 300 for d in cal},
+    )
+    monkeypatch.setattr(generate_research, "load_all", lambda db_path: ctx)
+    payload = generate_research.build_payload(str(db))
+    s = [x for x in payload["strategies"] if x["display_name"] == "回调买入"][0]
+    # 旧口径（按「有样本的日期」切）：3 个样本日挤在同一个 cohort ⇒ 1 期。
+    assert s["win_rates"]["n_periods"] == 3

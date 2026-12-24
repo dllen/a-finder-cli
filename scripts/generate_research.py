@@ -27,11 +27,10 @@ from research.loader import load_all          # noqa: E402
 from research.metrics import (annualized_return, calmar, max_drawdown,  # noqa: E402
                               drawdown_recovery, portfolio_excess_rate,
                               portfolio_positive_rate, sharpe, sortino,
-                              stock_excess_rate, stock_positive_rate)
+                              stock_positive_rate)
 from research.oos import assign_period, by_regime, by_year  # noqa: E402
 from research.factors import dead_weight_share       # noqa: E402
-from research.registry import (STRATEGIES, factor_sets, normalize,  # noqa: E402
-                               resolve)
+from research.registry import STRATEGIES, factor_sets, resolve  # noqa: E402
 from research.scoring import score_all        # noqa: E402
 from research.states import derive_state      # noqa: E402
 
@@ -64,17 +63,21 @@ def _bench_return(close_by_date, start, end):
     return b / a - 1.0
 
 
-def _periods(samples, close_by_date, holdout_dates):
+def _periods(samples, close_by_date, holdout_calendar):
     """非重叠评估期（cohort）：每 HOLDING_DAYS 个交易日一段。
 
     每期：from / to / return / benchmark_return / n
       return           = 该 cohort 内所有已判定样本 outcome_pct 的均值
       benchmark_return = 该 cohort 内样本「同持有期指数收益」的均值
+
+    ⚠️ `holdout_calendar` 必须是**准封存期的交易日历**（`daily_coverage` 的 key，
+    所有策略共享），不是「该策略有 holdout 样本的日期」—— 后者会让 cohort
+    横跨 > HOLDING_DAYS 个交易日，年化/Sharpe/Sortino 的 25.2 期/年就失真了。
     """
     by_date = {}
     for s in samples:
         by_date.setdefault(s.date, []).append(s)
-    dates = sorted(holdout_dates)
+    dates = sorted(holdout_calendar)
     periods = []
     for i in range(0, len(dates), HOLDING_DAYS):
         cohort = dates[i:i + HOLDING_DAYS]
@@ -170,6 +173,14 @@ def build_payload(db_path: str) -> dict:
     ctx = load_all(db_path)
     close_by_date = _index_close(ctx.benchmark)
 
+    # 准封存期的**统一交易日历**：所有策略共享同一套 cohort 边界。
+    # ⚠️ 不能用「该策略有 holdout 样本的日期」—— 某策略只在日历的部分日期有样本时，
+    # cohort 会横跨 > HOLDING_DAYS 个交易日（真实库实测最长 36 天），
+    # 年化/Sortino/组合胜率按 25.2 期/年就失真了。
+    # ctx.daily_coverage 的 key 就是 daily_prices.trade_date。
+    holdout_calendar = sorted(
+        d for d in ctx.daily_coverage if T.HOLDOUT_FROM <= d <= T.HOLDOUT_TO)
+
     # ---- 按规范策略聚合样本 ----
     by_sid = {}
     for s in ctx.samples:
@@ -177,8 +188,6 @@ def build_payload(db_path: str) -> dict:
         if d is None:
             continue
         by_sid.setdefault(d.strategy_id, []).append(s)
-
-    judged_dates = sorted({s.date for s in ctx.samples})
 
     # ---- 逐策略算指标 ----
     metrics_by_sid, raw_by_subitem = {}, {
@@ -189,17 +198,18 @@ def build_payload(db_path: str) -> dict:
     states = {}
     gates_by_sid = {}
     dead_by_sid = {}
+    periods_by_sid = {}
 
     for d in STRATEGIES:
         samples = by_sid.get(d.strategy_id, [])
         dev = [s for s in samples if assign_period(s.date) == "dev"]
         holdout = [s for s in samples if assign_period(s.date) == "holdout"]
 
-        holdout_dates = sorted({s.date for s in holdout})
         holdout_excess = _mean_excess(holdout, close_by_date)
 
-        periods = _periods(holdout, close_by_date, holdout_dates)
+        periods = _periods(holdout, close_by_date, holdout_calendar)
         period_rets = [p["return"] for p in periods if p["return"] is not None]
+        periods_by_sid[d.strategy_id] = (periods, period_rets)
         if period_rets:
             series = [1.0]
             for r in period_rets:
@@ -208,7 +218,6 @@ def build_payload(db_path: str) -> dict:
         else:
             series = []
             dd = {"max_drawdown": None, "peak_index": None, "trough_index": None}
-        ann = annualized_return(period_rets, PERIODS_PER_YEAR)
         holdout_sharpe = sharpe(period_rets, periods_per_year=PERIODS_PER_YEAR)
 
         turn, cost = _turnover_cost(ctx.portfolios.get(d.strategy_id, {}))
@@ -273,6 +282,10 @@ def build_payload(db_path: str) -> dict:
         states[d.strategy_id] = st
 
         # ---- 门槛 ----
+        # ⚠️ 一期写死：data_quality_ok=True / anomaly=False。
+        # 现在恰好不误判 —— 3 个缺覆盖日（12-22~24）与 2 个混口径日（12-08/09）
+        # 都在 HOLDOUT_TO（2026-11-23）之后，不落在评估窗口里。
+        # 数据窗口变了（HOLDOUT_TO 后移 / 新增数据质量问题日期）必须复查这两项。
         gr = evaluate_gates({
             "fundamental_strategy": d.source == "multi_factor",
             "data_quality_ok": True,
@@ -304,9 +317,7 @@ def build_payload(db_path: str) -> dict:
 
         dev_samples = [s for s in samples if assign_period(s.date) == "dev"]
         holdout_samples = [s for s in samples if assign_period(s.date) == "holdout"]
-        holdout_hdates = sorted({s.date for s in holdout_samples})
-        h_periods = _periods(holdout_samples, close_by_date, holdout_hdates)
-        h_rets = [p["return"] for p in h_periods if p["return"] is not None]
+        h_periods, h_rets = periods_by_sid[sid]
         h_brets = [p["benchmark_return"] for p in h_periods
                    if p.get("benchmark_return") is not None]
         h_ann = annualized_return(h_rets, PERIODS_PER_YEAR)
