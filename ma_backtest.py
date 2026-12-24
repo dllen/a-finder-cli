@@ -55,21 +55,23 @@ def load_benchmark_closes(db_path: str, stocks: List[Stock]) -> List[Optional[fl
                 "**禁止**退回等权均价代理（方向相反，比不用更糟）。" % db_path
             )
         bench_by_date = dict(series)
-        anchor = next(s for s in valid_stocks if len(s.prices) == aligned_len)
+        # 日期轴必须用**全体交易日网格**（最后 aligned_len 天），不能拿某只股票
+        # 当锚 —— 最短的那只可能是停牌股，数据停在更早的日期，会令基准整体错位。
         rows = conn.execute(
-            "SELECT trade_date FROM daily_prices WHERE code = ? "
+            "SELECT DISTINCT trade_date FROM daily_prices "
             "ORDER BY trade_date DESC LIMIT ?",
-            (anchor.code, aligned_len),
+            (aligned_len,),
         ).fetchall()
     finally:
         conn.close()
-    if len(rows) == aligned_len:
-        dates = [str(row[0]) for row in reversed(rows)]
-        return [bench_by_date.get(date) for date in dates]
-    # 没有 daily_prices 可用于对日期（例如合成数据）⇒ 按最后 aligned_len 个收盘价。
-    if len(series) < aligned_len:
-        return [None] * (aligned_len - len(series)) + [float(close) for _, close in series]
-    return [float(close) for _, close in series[-aligned_len:]]
+    if len(rows) < aligned_len:
+        raise SystemExit(
+            "daily_prices 的交易日不足 %d 天（只有 %d 天）：无法为回测窗口"
+            "构造基准日期网格，拒绝按位置硬套指数收盘价。"
+            % (aligned_len, len(rows))
+        )
+    dates = [str(row[0]) for row in reversed(rows)]
+    return [bench_by_date.get(date) for date in dates]
 
 
 def load_stocks(db_path: str) -> List[Stock]:
@@ -767,6 +769,8 @@ def main() -> None:
         ["策略累计收益", f"{result['total_return']:.2%}"],
         ["策略年化收益", f"{result['annualized_return']:.2%}"],
         ["基准累计收益", f"{result['benchmark_return']:.2%}"],
+        ["基准有效天数", f"{int(result['benchmark_days'])}"],
+        ["基准缺失天数", f"{int(result['benchmark_missing_days'])}"],
         ["超额收益", f"{result['excess_return']:.2%}"],
         ["胜率", f"{result['win_rate']:.2%}"],
         ["止损触发次数", f"{int(result['stop_hits'])}"],
@@ -777,6 +781,10 @@ def main() -> None:
     print("")
     print("均线策略一年回测")
     print(format_table(["指标", "结果"], summary_rows))
+    if result["benchmark_missing_days"] > 0:
+        print("⚠️ 基准缺失 %d 天：benchmark_return 只按有基准的日期复利，"
+              "策略收益仍是全窗口 ⇒ 超额收益口径不完整。"
+              % int(result["benchmark_missing_days"]))
 
 
 if __name__ == "__main__":

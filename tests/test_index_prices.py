@@ -141,3 +141,35 @@ def test_load_benchmark_closes_aligns_by_trade_date(tmp_path):
     assert out[0] is None  # 窗口第一天 index 没有
     assert out[1] == 1001.0
     assert out[-1] == 1224.0
+
+
+def test_shortest_suspended_stock_is_not_used_as_benchmark_date_anchor(tmp_path):
+    """最短股票停牌在更早日期时，基准必须用全体交易日网格的尾部窗口。"""
+    db_path = str(tmp_path / "t.db")
+    conn = open_db(db_path)
+    dates = [f"2025-grid-{i:03d}" for i in range(230)]
+    for i, date in enumerate(dates):
+        conn.execute(
+            "INSERT INTO daily_prices (code, trade_date, close) VALUES (?, ?, ?)",
+            ("000001", date, 10.0 + i),  # 正常股票：230 根，走到最新
+        )
+    for i, date in enumerate(dates[:221]):
+        conn.execute(
+            "INSERT INTO daily_prices (code, trade_date, close) VALUES (?, ?, ?)",
+            ("000002", date, 20.0 + i),  # 停牌股：221 根，停在更早日期
+        )
+    upsert_index_prices(conn, [
+        {"date": dates[i], "close": 5000.0 + i} for i in range(9, 230)
+    ])
+    conn.commit()
+    conn.close()
+
+    normal = _stock(code="000001", length=230)
+    suspended = _stock(code="000002", length=221)
+    out = ma_backtest.load_benchmark_closes(db_path, [suspended, normal])
+
+    assert len(out) == 221
+    # 正确窗口 = 全体交易日网格最后 221 天 = dates[9:]，不是停牌股的 dates[:221]。
+    assert out[0] == 5009.0
+    assert out[-1] == 5229.0
+    assert None not in out
