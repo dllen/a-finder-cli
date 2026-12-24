@@ -32,6 +32,10 @@ TIE_BAND = 0.005
 ROLLBACK_MIN_LIVE = 20
 ROLLBACK_DROP = 0.05
 
+# ---- 门禁传参（一期冻结）----
+OOS_THRESHOLD = 0.0             # gate 2: 样本外超额收益阈值
+TURNOVER_LIMIT = 0.5            # gate 5: 换手率上限（按调仓日平均）
+
 # ---- 数据质量 ----
 MIN_UNIVERSE_COVERAGE = 280    # 低于此只数视为行情不完整
 MIN_SAMPLE_FOR_SCORE = 30       # 少于这么多已判定样本 ⇒ 该维度不可得

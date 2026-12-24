@@ -13,6 +13,7 @@ import argparse
 import datetime as dt
 import hashlib
 import json
+import math
 import sqlite3
 import sys
 from pathlib import Path
@@ -73,6 +74,11 @@ def _periods(samples, close_by_date, holdout_calendar):
     ⚠️ `holdout_calendar` 必须是**准封存期的交易日历**（`daily_coverage` 的 key，
     所有策略共享），不是「该策略有 holdout 样本的日期」—— 后者会让 cohort
     横跨 > HOLDING_DAYS 个交易日，年化/Sharpe/Sortino 的 25.2 期/年就失真了。
+
+    ⚠️ **没有样本的 cohort 也要产出**（`return=0.0, n=0, benchmark_return=None`
+    = 空仓 0 收益），不能跳过 —— 跳过等于把它从时间里删掉，2 个非空期会被
+    当成「半年」再按 25.2 期/年放大。年化/Sharpe/Sortino 的期数 = 全部
+    日历 cohort 数（而不是非空期数）。
     """
     by_date = {}
     for s in samples:
@@ -84,6 +90,8 @@ def _periods(samples, close_by_date, holdout_calendar):
         rows = [s for d in cohort for s in by_date.get(d, [])
                 if s.outcome_pct is not None]
         if not rows:
+            periods.append({"from": cohort[0], "to": cohort[-1],
+                            "return": 0.0, "benchmark_return": None, "n": 0})
             continue
         brets = [_bench_return(close_by_date, s.date, s.exit_date) for s in rows]
         brets = [b for b in brets if b is not None]
@@ -125,6 +133,27 @@ def _mean_excess(samples, close_by_date):
     if not rets:
         return None
     return round(sum(rets) / len(rets) - sum(brets) / len(brets), 6)
+
+
+def _worst_year_excess(samples, close_by_date):
+    """gate 3 子项：按年（holdout）分组，每组 mean(outcome) − mean(同持有期基准)，取最小。"""
+    groups = {}
+    for s in samples:
+        groups.setdefault(s.date[:4], []).append(s)
+    vals = [v for v in (_mean_excess(g, close_by_date) for g in groups.values())
+            if v is not None]
+    return min(vals) if vals else None
+
+
+def _excess_without_top1(samples, close_by_date):
+    """gate 3 子项：去掉 outcome_pct 最大的那 1 个样本后，重算 mean excess。"""
+    with_outcome = [s for s in samples if s.outcome_pct is not None]
+    if not with_outcome:
+        return None
+    top_i = max(range(len(with_outcome)),
+                key=lambda i: with_outcome[i].outcome_pct)
+    rest = with_outcome[:top_i] + with_outcome[top_i + 1:]
+    return _mean_excess(rest, close_by_date) if rest else None
 
 
 def _turnover_cost(portfolio_by_date, commission=0.00025, stamp=0.001, slippage=0.001):
@@ -181,6 +210,18 @@ def build_payload(db_path: str) -> dict:
     holdout_calendar = sorted(
         d for d in ctx.daily_coverage if T.HOLDOUT_FROM <= d <= T.HOLDOUT_TO)
 
+    # ---- 数据质量（gate 1）：只看**准封存期窗口内** 的日期 ----
+    # 窗口内出现 < MIN_UNIVERSE_COVERAGE 只的日期、或复权口径混用日期 ⇒
+    # data_quality_ok=False ⇒ gate 1 FAIL ⇒ 所有策略排除出排名。
+    # 这是有意的：样本外结论建立在坏数据上就该判不通过。
+    # 窗口外的数据问题不影响本期的样本外结论（只进 data_warnings）。
+    holdout_coverage = [cnt for d, cnt in ctx.daily_coverage.items()
+                        if T.HOLDOUT_FROM <= d <= T.HOLDOUT_TO]
+    data_quality_ok = (
+        all(cnt >= T.MIN_UNIVERSE_COVERAGE for cnt in holdout_coverage)
+        and not any(T.HOLDOUT_FROM <= d <= T.HOLDOUT_TO
+                    for d in ctx.adj_basis_mixed_dates))
+
     # ---- 按规范策略聚合样本 ----
     by_sid = {}
     for s in ctx.samples:
@@ -206,9 +247,17 @@ def build_payload(db_path: str) -> dict:
         holdout = [s for s in samples if assign_period(s.date) == "holdout"]
 
         holdout_excess = _mean_excess(holdout, close_by_date)
+        # gate 2：样本太少 = 还不能判。oos_validated / oos_failed 都不能成立。
+        enough_samples = len(holdout) >= T.MIN_GATE_SAMPLES
+        gate_excess = holdout_excess if enough_samples else None
 
-        periods = _periods(holdout, close_by_date, holdout_calendar)
-        period_rets = [p["return"] for p in periods if p["return"] is not None]
+        # 只有「有 holdout 样本」的策略才谈得上评估期；一行样本都没有 ⇒
+        # 仍是 None（不可得），不能拿 5 个空仓 0 收益期假装「年化 0%」。
+        if holdout:
+            periods = _periods(holdout, close_by_date, holdout_calendar)
+            period_rets = [p["return"] for p in periods]
+        else:
+            periods, period_rets = [], []
         periods_by_sid[d.strategy_id] = (periods, period_rets)
         if period_rets:
             series = [1.0]
@@ -219,12 +268,35 @@ def build_payload(db_path: str) -> dict:
             series = []
             dd = {"max_drawdown": None, "peak_index": None, "trough_index": None}
         holdout_sharpe = sharpe(period_rets, periods_per_year=PERIODS_PER_YEAR)
+        annual_vol = None
+        if len(period_rets) >= 2:
+            mean_ret = sum(period_rets) / len(period_rets)
+            var = sum((x - mean_ret) ** 2 for x in period_rets) / (len(period_rets) - 1)
+            annual_vol = round(math.sqrt(var) * math.sqrt(PERIODS_PER_YEAR), 4)
+
+        # 回撤恢复天数：区分「结果型 None」与「数据不可得」——
+        # spec §7.3 说未恢复记 null 并标「未恢复」，但 scoring 把 None 当不可得
+        # （会扣 coverage、把人踢出覆盖组）。⇒ 未恢复给一个可排序哨兵
+        # （观察到的期数 = 至今未恢复，越大越差），输出仍是 null + recovery_status。
+        rec = drawdown_recovery(series)
+        if rec is not None:
+            recovery_status, recovery_days = "已恢复", rec
+        elif dd["max_drawdown"] is not None and dd["max_drawdown"] < 0:
+            recovery_status, recovery_days = "未恢复", len(series)
+        elif dd["max_drawdown"] == 0:
+            recovery_status, recovery_days = "无回撤", 0
+        else:
+            recovery_status, recovery_days = "不可得", None
 
         turn, cost = _turnover_cost(ctx.portfolios.get(d.strategy_id, {}))
 
         year_rows = by_year([{"date": s.date, "win": s.win} for s in holdout])
         regime_rows = by_regime([{"date": s.date, "win": s.win} for s in holdout],
                                  ctx.regime_by_date)
+
+        # gate 3: 分年份的最差超额 + 剔除 outcome_pct 最大的那 1 个样本后的超额
+        worst_year_excess = _worst_year_excess(holdout, close_by_date)
+        excess_without_top1 = _excess_without_top1(holdout, close_by_date)
 
         m = {
             "oos_excess": holdout_excess,
@@ -235,7 +307,9 @@ def build_payload(db_path: str) -> dict:
                                if regime_rows and all(r["win_rate"] is not None for r in regime_rows) else None,
             "max_drawdown": dd["max_drawdown"],
             "sortino": sortino(period_rets, periods_per_year=PERIODS_PER_YEAR),
-            "recovery_days": drawdown_recovery(series),
+            "annual_vol": annual_vol,
+            "recovery_days": recovery_days,
+            "recovery_status": recovery_status,
             "turnover": turn,
             "cost": cost,
             "capacity": None,
@@ -264,9 +338,10 @@ def build_payload(db_path: str) -> dict:
             "registered": True,
             "has_picks": bool(samples),
             "backtested": bool(samples),
-            "oos_validated": bool(holdout) and holdout_excess is not None
-                             and holdout_excess > 0,
-            "oos_failed": holdout_excess is not None and holdout_excess <= 0,
+            "oos_validated": (enough_samples and bool(holdout)
+                              and holdout_excess is not None and holdout_excess > 0),
+            "oos_failed": (enough_samples and holdout_excess is not None
+                           and holdout_excess <= 0),
             "live_samples": len(live),
             "live_judged": len(live_judged),
             "live_win_rate": win_rate,
@@ -277,25 +352,24 @@ def build_payload(db_path: str) -> dict:
             "rollback_drop": T.ROLLBACK_DROP,
             "promotion_win_rate": dev_win_rate,
             "oos_excess": holdout_excess,
-            "oos_threshold": 0.0,
+            "oos_threshold": T.OOS_THRESHOLD,
         })
         states[d.strategy_id] = st
 
         # ---- 门槛 ----
-        # ⚠️ 一期写死：data_quality_ok=True / anomaly=False。
-        # 现在恰好不误判 —— 3 个缺覆盖日（12-22~24）与 2 个混口径日（12-08/09）
-        # 都在 HOLDOUT_TO（2026-11-23）之后，不落在评估窗口里。
-        # 数据窗口变了（HOLDOUT_TO 后移 / 新增数据质量问题日期）必须复查这两项。
+        # data_quality_ok 由数据推导（只看准封存期窗口内，见上）。
+        # anomaly 一期仍写死 False：没有可自动判定的「未解释重大异常」，
+        # 人工复核后标 False（若将来加异常检测，在这里接）。
         gr = evaluate_gates({
             "fundamental_strategy": d.source == "multi_factor",
-            "data_quality_ok": True,
-            "oos_excess": holdout_excess,
-            "oos_threshold": 0.0,
-            "worst_year_excess": None,
-            "excess_without_top1": None,
+            "data_quality_ok": data_quality_ok,
+            "oos_excess": gate_excess,
+            "oos_threshold": T.OOS_THRESHOLD,
+            "worst_year_excess": worst_year_excess,
+            "excess_without_top1": excess_without_top1,
             "param_robust": None,
             "turnover": turn,
-            "turnover_limit": 0.5,
+            "turnover_limit": T.TURNOVER_LIMIT,
             "capacity": None,
             "anomaly": False,
         })
@@ -322,6 +396,12 @@ def build_payload(db_path: str) -> dict:
                    if p.get("benchmark_return") is not None]
         h_ann = annualized_return(h_rets, PERIODS_PER_YEAR)
         h_bann = annualized_return(h_brets, PERIODS_PER_YEAR)
+        # h_brets 已跳过 benchmark_return=None 的空仓期 ⇒ 期数可能与 h_rets 不同；
+        # 两个年化基于不同的期数不能相减 ⇒ 期数对不上时 annual_excess 给 None。
+        annual_excess = (None if h_ann is None or h_bann is None
+                         or len(h_brets) != len(h_rets)
+                         else round(h_ann - h_bann, 4))
+        empty_periods = sum(1 for p in h_periods if p["n"] == 0)
 
         strategies.append({
             "strategy_id": sid,
@@ -361,10 +441,9 @@ def build_payload(db_path: str) -> dict:
             },
             "risk": {
                 "annual_return": h_ann,
-                "annual_excess": (None if h_ann is None or h_bann is None
-                                  else round(h_ann - h_bann, 4)),
+                "annual_excess": annual_excess,
                 "max_drawdown": m["max_drawdown"],
-                "annual_vol": None,
+                "annual_vol": m["annual_vol"],
                 "sharpe": m["oos_sharpe"],
                 "sortino": m["sortino"],
                 "calmar": calmar(h_ann, m["max_drawdown"]),
@@ -375,7 +454,11 @@ def build_payload(db_path: str) -> dict:
                 "capacity": None,
                 "capacity_note": "不可得：无市值字段",
                 "worst_year": None,
-                "drawdown_recovery_days": m["recovery_days"],
+                # spec §7.3：未恢复记 null 并标状态；评分用的哨兵不外露。
+                "drawdown_recovery_days": (
+                    m["recovery_days"] if m["recovery_status"] in ("已恢复", "无回撤")
+                    else None),
+                "recovery_status": m["recovery_status"],
             },
             "oos": {
                 "dev": {"n": len(dev_samples)},
@@ -391,7 +474,11 @@ def build_payload(db_path: str) -> dict:
             "dead_factors": dead_factors,
             "caveats": ([
                 "基本面因子为 2026-10-25 单日快照，准封存区间内未更新 ⇒ 样本外结论降级"
-            ] if d.source == "multi_factor" else []) + (
+            ] if d.source == "multi_factor" else []) + ([
+                "评估期按准封存期交易日历每 %d 个交易日切段（共 %d 期）；"
+                "无样本的 %d 期按空仓 0 收益计入，空仓期不算正收益期"
+                % (HOLDING_DAYS, len(h_periods), empty_periods)
+            ] if h_periods else []) + (
                 ["%s" % dead_factors["note"]] if dead_factors.get("note") else []),
         })
 
@@ -448,6 +535,17 @@ def build_payload(db_path: str) -> dict:
     }
 
 
+def _snapshot_id(payload: dict) -> str:
+    """快照内容指纹 = sha256(payload)[:16]，但**排除 generated_at**（墙钟）。
+
+    ⚠️ 不排除的话：同一份数据 + 同一份代码，每跑一次 generated_at 都不同
+    ⇒ 每次都是新 snapshot_id ⇒ 审计表被「同结果」的重复行灌满。
+    """
+    body = {k: v for k, v in payload.items() if k != "generated_at"}
+    blob = json.dumps(body, ensure_ascii=False, indent=2).encode("utf-8")
+    return hashlib.sha256(blob).hexdigest()[:16]
+
+
 def generate(db_path: str, out_path: str) -> int:
     payload = build_payload(db_path)
     out = Path(out_path)
@@ -455,8 +553,7 @@ def generate(db_path: str, out_path: str) -> int:
     text = json.dumps(payload, ensure_ascii=False, indent=2)
     out.write_text(text, encoding="utf-8")
 
-    blob = text.encode("utf-8")
-    snapshot_id = hashlib.sha256(blob).hexdigest()[:16]
+    snapshot_id = _snapshot_id(payload)
     conn = sqlite3.connect(db_path)
     try:
         conn.execute(

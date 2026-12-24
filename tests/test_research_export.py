@@ -215,3 +215,163 @@ def test_cohorts_slice_the_holdout_trading_calendar_not_sample_dates(tmp_path, m
     s = [x for x in payload["strategies"] if x["display_name"] == "回调买入"][0]
     # 旧口径（按「有样本的日期」切）：3 个样本日挤在同一个 cohort ⇒ 1 期。
     assert s["win_rates"]["n_periods"] == 3
+
+
+# ---------- code-quality 审查修复的回归锁 ----------
+
+def _mk_sample(date, outcome, exit_date=None):
+    from research.loader import Sample
+    return Sample(date=date, source="live", code="000001", strategy="回调买入",
+                  kind="买入信号", score=1.0, buy=1.0, stop=1.0, target=1.0,
+                  outcome_pct=outcome, win=outcome > 0, exit_reason="time",
+                  exit_date=exit_date or date)
+
+
+def _mk_ctx(samples, cal, portfolios=None):
+    from research.loader import ResearchContext
+    return ResearchContext(
+        samples=samples,
+        benchmark=[(d, 100.0) for d in cal],
+        daily_coverage={d: 300 for d in cal},
+        portfolios=portfolios or {},
+    )
+
+
+def _holdout_payload(tmp_path, monkeypatch, ctx):
+    import generate_research
+    db = _seed(tmp_path)
+    monkeypatch.setattr(generate_research, "load_all", lambda db_path: ctx)
+    return generate_research.build_payload(str(db))
+
+
+def _by_name(payload, name):
+    return [s for s in payload["strategies"] if s["display_name"] == name][0]
+
+
+def _cal30():
+    import datetime as dt
+    return [(dt.date(2026, 9, 8) + dt.timedelta(days=i)).isoformat()
+            for i in range(30)]
+
+
+def test_empty_cohorts_are_flat_zero_and_count_as_periods(tmp_path, monkeypatch):
+    """无样本的 cohort 按空仓 0 收益计入；年化用全部日历期数（不是非空期数）。"""
+    import generate_research as gr
+    cal = _cal30()
+    samples = [_mk_sample(cal[0], 0.01)]
+    periods = gr._periods(samples, {d: 100.0 for d in cal}, cal)
+    assert [p["n"] for p in periods] == [1, 0, 0]
+    assert periods[1]["return"] == 0.0
+    assert periods[1]["benchmark_return"] is None
+
+    ctx = _mk_ctx(samples, cal)
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    s = _by_name(payload, "回调买入")
+    assert s["win_rates"]["n_periods"] == 3
+    # 3 期（含 2 期空仓 0 收益）→ 1.01 ** (25.2/3) - 1，而不是 1.01**25.2 - 1
+    assert s["risk"]["annual_return"] == pytest.approx(1.01 ** (25.2 / 3) - 1)
+    assert s["win_rates"]["portfolio_positive_period"] == pytest.approx(1 / 3, abs=1e-4)
+    assert any("空仓 0 收益" in c for c in s["caveats"])
+
+
+def test_unrecovered_drawdown_is_not_treated_as_unavailable(tmp_path, monkeypatch):
+    """「未恢复」是结果型 None（≠ 数据不可得）：不能扣 coverage、不能换覆盖组。"""
+    cal = _cal30()
+    dates = [cal[0], cal[10], cal[20]]
+    samples = [_mk_sample(d, o) for d, o in zip(dates, [0.10, -0.05, 0.01])]
+    portfolios = {"pullback_buy": {cal[0]: ["000001", "000002"],
+                                   cal[1]: ["000001"]}}
+    ctx = _mk_ctx(samples, cal, portfolios)
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    s = _by_name(payload, "回调买入")
+    assert s["risk"]["drawdown_recovery_days"] is None      # 未恢复 → 如实记 null
+    assert s["risk"]["recovery_status"] == "未恢复"
+    assert s["score"]["coverage"] == pytest.approx(0.7333, abs=1e-4)
+    assert s["score"]["coverage_group"] == "高覆盖"
+    dim = next(d for d in s["score"]["dimensions"] if d["id"] == "drawdown")
+    assert dim["sub_scores"].get("recovery_days") is not None
+
+
+def test_gate3_helpers_compute_worst_year_and_drop_top1():
+    import generate_research as gr
+    close = {"2025-12-01": 100.0, "2025-12-02": 110.0,
+             "2026-09-08": 100.0, "2026-09-09": 110.0}
+    samples = [_mk_sample("2025-12-01", 0.10, exit_date="2025-12-02"),
+               _mk_sample("2026-09-08", 0.05, exit_date="2026-09-09")]
+    # 2025 超额 = .10 - .10 = 0；2026 超额 = .05 - .10 = -.05 ⇒ 取最小
+    assert gr._worst_year_excess(samples, close) == pytest.approx(-0.05)
+
+    close2 = {"2026-09-08": 100.0, "2026-09-09": 100.0, "2026-09-10": 100.0}
+    samples2 = [_mk_sample("2026-09-08", 0.10), _mk_sample("2026-09-09", 0.05),
+                _mk_sample("2026-09-10", 0.0)]
+    assert gr._excess_without_top1(samples2, close2) == pytest.approx(0.025)
+
+
+def test_gate3_is_computed_not_unavailable(tmp_path, monkeypatch):
+    """有 holdout 样本 ⇒ gate 3 有数：worst_year_excess / excess_without_top1."""
+    cal = _cal30()
+    samples = [_mk_sample(d, 0.01) for d in cal]
+    ctx = _mk_ctx(samples, cal)
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    s = _by_name(payload, "回调买入")
+    g3 = next(g for g in s["gates"] if g["id"] == "no_single_dependency")
+    assert g3["result"] == "PARTIAL"
+    assert g3["evidence"]["worst_year_excess"] == pytest.approx(0.01, abs=1e-4)
+    assert g3["evidence"]["excess_without_top1"] == pytest.approx(0.01, abs=1e-4)
+
+
+def test_small_holdout_sample_cannot_pass_gate2_or_be_rejected(tmp_path, monkeypatch):
+    """len(holdout) < MIN_GATE_SAMPLES ⇒ gate 2 UNAVAILABLE（不能算通过，也不能算失败）。"""
+    cal = _cal30()
+    samples = [_mk_sample(d, -0.01) for d in cal]      # 30 个样本 < 100
+    ctx = _mk_ctx(samples, cal)
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    s = _by_name(payload, "回调买入")
+    g2 = next(g for g in s["gates"] if g["id"] == "oos_economic")
+    assert g2["result"] == "UNAVAILABLE"
+    assert s["state"] != "REJECTED"
+
+
+def test_snapshot_id_excludes_generated_at():
+    import generate_research
+    base = {"generated_at": "2026-01-01T00:00:00", "as_of_date": "2026-11-23"}
+    other = {**base, "generated_at": "2030-01-01T00:00:00"}
+    assert generate_research._snapshot_id(base) == generate_research._snapshot_id(other)
+
+
+def test_data_quality_gate_is_derived_from_holdout_window(tmp_path, monkeypatch):
+    """data_quality_ok 由 holdout 窗口内的数据推导；窗口外的问题不影响 gate 1。"""
+    import generate_research
+    cal = _cal30()
+    samples = [_mk_sample(d, 0.01) for d in cal]
+    ctx = _mk_ctx(samples, cal)
+    ctx.daily_coverage["2026-12-24"] = 123       # 窗口外 ⇒ 不影响
+    ctx.adj_basis_mixed_dates = ["2026-12-08"]    # 窗口外 ⇒ 不影响
+    db = _seed(tmp_path)
+    monkeypatch.setattr(generate_research, "load_all", lambda db_path: ctx)
+    s = _by_name(generate_research.build_payload(str(db)), "回调买入")
+    g1 = next(g for g in s["gates"] if g["id"] == "data_quality")
+    assert g1["result"] == "PASS"
+
+    ctx.daily_coverage[cal[0]] = 100               # 窗口内不完整 ⇒ FAIL
+    s = _by_name(generate_research.build_payload(str(db)), "回调买入")
+    g1 = next(g for g in s["gates"] if g["id"] == "data_quality")
+    assert g1["result"] == "FAIL"
+    assert s["gate_summary"]["eligible"] is False
+
+    ctx.daily_coverage[cal[0]] = 300
+    ctx.adj_basis_mixed_dates = [cal[5]]           # 窗口内混口径 ⇒ FAIL
+    s = _by_name(generate_research.build_payload(str(db)), "回调买入")
+    g1 = next(g for g in s["gates"] if g["id"] == "data_quality")
+    assert g1["result"] == "FAIL"
+
+
+def test_enough_holdout_samples_can_pass_gate2(tmp_path, monkeypatch):
+    """≥ MIN_GATE_SAMPLES 且超额 > 阈值 ⇒ gate 2 PASS（阈值没被写死成不可达）。"""
+    cal = _cal30()
+    samples = [_mk_sample(cal[i % len(cal)], 0.01) for i in range(120)]
+    ctx = _mk_ctx(samples, cal)
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    s = _by_name(payload, "回调买入")
+    g2 = next(g for g in s["gates"] if g["id"] == "oos_economic")
+    assert g2["result"] == "PASS"
