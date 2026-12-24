@@ -436,6 +436,8 @@ def create_app(db_path="hs300.db", top=10):
     @app.get("/api/briefing/input")
     def briefing_input():
         date = request.args.get("date", "")
+        if date and not _is_briefing_date(date):
+            return jsonify({"error": "date 必须是 YYYY-MM-DD"}), 400
         path = BRIEFING_DATA_DIR / (
             f"briefing-input-{date}.json" if date else "briefing-input.json")
         if date and not path.exists():
@@ -468,7 +470,7 @@ def create_app(db_path="hs300.db", top=10):
             try:
                 data = json.loads(inp.read_text(encoding="utf-8"))
                 d = data.get("date", "")
-                if d:
+                if _is_briefing_date(d):
                     dates.add(d)
             except (json.JSONDecodeError, OSError):
                 pass
@@ -476,6 +478,8 @@ def create_app(db_path="hs300.db", top=10):
 
     @app.get("/api/briefing/<date>")
     def briefing_for_date(date):
+        if not _is_briefing_date(date):
+            return jsonify({"error": "date 必须是 YYYY-MM-DD"}), 400
         llm_path = BRIEFING_SITE_DIR / f"briefing-{date}.json"
         if llm_path.exists():
             return jsonify(json.loads(llm_path.read_text(encoding="utf-8")))

@@ -909,3 +909,17 @@ class TestMarketRegimeBlock:
         assert cur["date"] == "2026-12-24"
         assert cur["cb_advice"]["alerts"] == [{"code": "113059"}]
         assert old["cb_advice"]["alerts"] == [], "历史日期不能带当前实时 alerts"
+
+
+class TestBriefingDateValidation:
+    @pytest.fixture()
+    def client(self):
+        from app import create_app
+        app = create_app(str(ROOT / "hs300.db"), 10)
+        app.config.update(TESTING=True)
+        return app.test_client()
+
+    def test_bad_date_is_rejected(self, client):
+        assert client.get("/api/briefing/input?date=../../etc/passwd").status_code == 400
+        assert client.get("/api/briefing/input?date=not-a-date").status_code == 400
+        assert client.get("/api/briefing/not-a-date").status_code == 400

@@ -146,6 +146,9 @@ if (isStatic()) {
     const briefingLink = document.querySelector('a[data-nav="briefing"]');
     if (briefingLink) briefingLink.href = 'briefing.html';
 
+    const researchLink = document.querySelector('a[data-nav="research"]');
+    if (researchLink) researchLink.href = 'research.html';
+
   });
 }
 

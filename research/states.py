@@ -14,19 +14,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, Optional
+from typing import Dict
 
 STATES = (
     "DISCOVERED", "BACKTESTED", "OOS_VALIDATED", "PAPER_TRADING",
     "ACTIVE", "DEGRADED", "SUSPENDED", "REJECTED",
 )
-
-# 优先级：数字越大越优先
-_PRIORITY = {
-    "DISCOVERED": 0, "BACKTESTED": 1, "OOS_VALIDATED": 2, "PAPER_TRADING": 3,
-    "ACTIVE": 4, "DEGRADED": 5, "SUSPENDED": 6, "REJECTED": 7,
-}
-
 
 @dataclass
 class StateResult:

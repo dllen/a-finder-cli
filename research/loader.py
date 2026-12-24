@@ -51,13 +51,12 @@ class ResearchContext:
     benchmark: List[Tuple[str, float]] = field(default_factory=list)   # (date, close)
     regime_by_date: Dict[str, str] = field(default_factory=dict)
     active_strategies: List[str] = field(default_factory=list)
-    backtested_strategies: List[str] = field(default_factory=list)
     pick_dates: List[str] = field(default_factory=list)
     daily_coverage: Dict[str, int] = field(default_factory=dict)      # date -> 当日票数
     adj_basis_mixed_dates: List[str] = field(default_factory=list)
     data_through: str = ""
     dataset_version: str = ""
-    warnings: List[Dict] = field(default_factory=list)  # 预留：本期不填（缺表静默降级为 []）
+    warnings: List[Dict] = field(default_factory=list)  # 装载期降级原因（如股票池失败）
 
 
 def _safe(conn, sql, params=()):
@@ -147,7 +146,8 @@ def _load_context(conn: sqlite3.Connection, db_path: str) -> ResearchContext:
     try:
         from market_data import build_market_from_db
         ctx.stocks = build_market_from_db(db_path, min_days=221, max_days=520)
-    except Exception:
+    except Exception as e:  # noqa: BLE001 —— 降级要留原因，不能静默变成「没有死因子」
         ctx.stocks = []
+        ctx.warnings.append({"issue": "股票池装载失败（%s）" % type(e).__name__})
 
     return ctx

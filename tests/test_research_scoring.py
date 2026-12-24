@@ -222,3 +222,14 @@ def test_coverage_group_boundaries():
     assert coverage_group(0.75) == "高覆盖"
     assert coverage_group(0.60) == "中覆盖"
     assert coverage_group(0.20) == "低覆盖"
+
+
+def test_score_all_tie_breaks_by_judged_sample_count():
+    """同分时按已判定样本数多者更可信（spec §8.3 第 4 条）。"""
+    m = _metrics()
+    raw = {name: {"s1": m[name], "s2": m[name]} for name in AVAILABLE}
+    out = score_all({"s1": m, "s2": m}, raw,
+                    sample_counts={"s1": 10, "s2": 500})
+    assert out["s1"]["total"] == out["s2"]["total"]
+    assert out["s2"]["rank"] == 1
+    assert out["s1"]["rank"] == 2

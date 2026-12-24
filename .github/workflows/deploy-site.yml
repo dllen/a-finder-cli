@@ -298,6 +298,8 @@ jobs:
       - name: 生成策略研究快照
         id: research
         if: always() && steps.trade-day.outputs.is_trade_day == 'true' && steps.plan.outputs.run == 'true'
+        env:
+          TZ: Asia/Shanghai   # generated_at / research_snapshots.created_at 用北京时区
         run: |
           set -euo pipefail
           python3 scripts/generate_research.py --db hs300.db --out site/data/research.json

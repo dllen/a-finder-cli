@@ -806,3 +806,11 @@ def test_generate_refuses_missing_db(tmp_path):
     assert rc != 0
     assert not missing.exists(), "不得凭空建一个空库"
     assert not out.exists()
+
+
+def test_as_of_is_none_when_no_judged_holdout_samples(tmp_path, monkeypatch):
+    """无已判定样本时 as_of 不能谎报 HOLDOUT_TO（旧 default 会写 2026-11-23）。"""
+    cal = _cal30()
+    ctx = _mk_ctx([_mk_sample("2025-12-01", 0.01)], cal)   # 只有 dev 期样本
+    payload = _holdout_payload(tmp_path, monkeypatch, ctx)
+    assert payload["as_of_date"] is None

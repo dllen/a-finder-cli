@@ -182,11 +182,14 @@ def score_one(metrics: Dict, ranks: Dict[str, Dict[str, float]], sid: str) -> Di
 
 def score_all(metrics_by_sid: Dict[str, Dict],
                raw_by_subitem: Dict[str, Dict[str, Optional[float]]],
-               eligible: Optional[Dict[str, bool]] = None) -> Dict[str, Dict]:
+               eligible: Optional[Dict[str, bool]] = None,
+               sample_counts: Optional[Dict[str, int]] = None) -> Dict[str, Dict]:
     """给所有策略打分并排名。
 
     raw_by_subitem: {"oos_excess": {"s1": 0.02, "s2": None}, ...}
     —— None 表示该策略该子项不可得，会被 percentile_ranks 跳过。
+
+    sample_counts: 可选的 {sid: 已判定样本数} —— 同分时的第二排序键（spec §8.3 第 4 条）。
 
     eligible: 可选的 {sid: bool} 门槛资格（spec §8.3 **第 1 条：先按门槛**）。
     只有 eligible=true 的策略才进排名；False 的 rank 恒为 None，且**不占名额**
@@ -207,7 +210,9 @@ def score_all(metrics_by_sid: Dict[str, Dict],
         members = [s for s, v in out.items()
                    if v["coverage_group"] == group and v["coverage"] > 0
                    and (eligible is None or eligible.get(s, False))]
-        members.sort(key=lambda s: (-out[s]["total"], s))
+        # 同分时按「已判定样本数」多者更可信（spec §8.3 第 4 条）；再按 id 兜底
+        members.sort(key=lambda s: (-out[s]["total"],
+                                    -(sample_counts or {}).get(s, 0), s))
         for i, sid in enumerate(members, 1):
             out[sid]["rank"] = i
     return out

@@ -175,7 +175,8 @@ def _mean_excess(samples, close_by_date):
 
 
 def _excess_by_year(samples, close_by_date):
-    """按年（**全部已判定样本 dev+holdout**）分组 → {year: mean(outcome) − mean(同持有期基准)}。"""
+    """按年（**全部已判定样本**，含 embargo 带里 assign_period→out 的）分组 →
+    {year: mean(outcome) − mean(同持有期基准)}。"""
     groups = {}
     for s in samples:
         groups.setdefault(s.date[:4], []).append(s)
@@ -188,7 +189,7 @@ def _excess_by_year(samples, close_by_date):
 
 
 def _worst_year_excess(samples, close_by_date):
-    """gate 3 子项：全部已判定样本（dev+holdout）按年分组，取最差年份的超额。
+    """gate 3 子项：全部已判定样本（dev+holdout，及 embargo 带 out 段）按年分组，取最差年份的超额。
 
     ⚠️ 不能只看 holdout —— 准封存期只有 2026 一年（2026-09-08~11-23），
     只看 holdout 的话 worst_year_excess 恒等于 holdout.excess，gate 3 的
@@ -327,7 +328,7 @@ def _strategy_facts(d, samples, ctx, close_by_date, holdout_calendar,
     if rec is not None:
         recovery_status, recovery_days = "已恢复", rec * HOLDING_DAYS
     elif dd["max_drawdown"] is not None and dd["max_drawdown"] < 0:
-        recovery_status, recovery_days = "未恢复", len(series) * HOLDING_DAYS
+        recovery_status, recovery_days = "未恢复", (len(series) - 1) * HOLDING_DAYS
     elif dd["max_drawdown"] == 0:
         recovery_status, recovery_days = "无回撤", 0
     else:
@@ -382,7 +383,6 @@ def _strategy_facts(d, samples, ctx, close_by_date, holdout_calendar,
                     if dev_judged else None)
     st = derive_state({
         "registered": True,
-        "has_picks": bool(samples),
         "backtested": bool(samples),
         "oos_validated": (enough_samples and bool(holdout)
                           and holdout_excess is not None and holdout_excess > 0),
@@ -581,7 +581,9 @@ def build_payload(db_path: str) -> dict:
     # spec §8.3 第 1 条：**先按门槛** —— 只有 eligible=true 的策略才进排名。
     # 门槛不通过的策略仍保留总分/覆盖度（失败策略保留记录，§13.8），但不占名次。
     eligible_by_sid = {sid: f["gates"].eligible for sid, f in facts_by_sid.items()}
-    scores = score_all(metrics_by_sid, raw_by_subitem, eligible=eligible_by_sid)
+    sample_counts = {sid: len(f["samples"]) for sid, f in facts_by_sid.items()}
+    scores = score_all(metrics_by_sid, raw_by_subitem, eligible=eligible_by_sid,
+                       sample_counts=sample_counts)
 
     # ---- 组装 ----
     strategies = [_strategy_payload(d, facts_by_sid[d.strategy_id],
@@ -598,6 +600,9 @@ def build_payload(db_path: str) -> dict:
                          "issue": "行情缺失：准封存期应有交易日但整天无数据"})
     for date in ctx.adj_basis_mixed_dates:
         warnings.append({"date": date, "issue": "复权口径混用（none + qfq）"})
+    for w in getattr(ctx, "warnings", []) or []:
+        warnings.append({"date": w.get("date") or ctx.data_through,
+                         "issue": w.get("issue", "")})
     # 常量（死）因子：全局警告（逐策略 caveat 已在 _strategy_payload）
     for d in STRATEGIES:
         dd = facts_by_sid[d.strategy_id]["dead_factors"]
@@ -608,8 +613,10 @@ def build_payload(db_path: str) -> dict:
             })
 
     judged_dates_all = sorted({s.date for s in ctx.samples if s.win is not None})
+    # 没有已判定样本时不能谎报一个日期（旧 default=HOLDOUT_TO ⇒ 空库/只有
+    # dev 样本的快照也报 2026-11-23）⇒ None（页面渲染 —）。
     as_of = max((d for d in judged_dates_all if T.HOLDOUT_FROM <= d <= T.HOLDOUT_TO),
-                default=T.HOLDOUT_TO)
+                default=None)
 
     # 计划骨架里这里是 ""，但 `_dataset_version()` 已经写好且快照的
     # dataset_version 列 / 页面「数据版本」都要它 ⇒ 接上（不再留空）。
@@ -677,7 +684,8 @@ def generate(db_path: str, out_path: str) -> int:
             "(snapshot_id, as_of_date, data_through, dataset_version, code_version,"
             " config_version, benchmark_id, payload, created_at) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
-            (snapshot_id, payload["as_of_date"], payload["data_through"],
+            # as_of_date 列是 NOT NULL；无已判定样本时 payload 里是 None ⇒ 落库用 ""
+            (snapshot_id, payload["as_of_date"] or "", payload["data_through"],
              payload["dataset_version"], payload["code_version"],
              payload["config_version"], BENCHMARK_ID, text,
              dt.datetime.now().isoformat(timespec="seconds")))

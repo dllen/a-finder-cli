@@ -146,6 +146,8 @@ jobs:
       #    后续 always() 的瘦身/保存谱系步骤照常跑。
       - name: 生成策略研究快照
         if: always()
+        env:
+          TZ: Asia/Shanghai   # generated_at / research_snapshots.created_at 用北京时区
         run: |
           set -euo pipefail
           python3 scripts/generate_research.py --db hs300.db --out site/data/research.json

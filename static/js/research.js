@@ -42,7 +42,13 @@ function stateBadge(state) {
 
 function groupOf(s) {
   const g = s.score && s.score.coverage_group;
-  return Object.prototype.hasOwnProperty.call(COVERAGE_ORDER, g) ? g : '低覆盖';
+  return g || '低覆盖';
+}
+
+// 未知的 coverage_group（Python 端改名/加组时）排在已知组之后，不再静默归「低覆盖」
+function groupOrder(s) {
+  const g = groupOf(s);
+  return Object.prototype.hasOwnProperty.call(COVERAGE_ORDER, g) ? COVERAGE_ORDER[g] : 99;
 }
 
 // spec §8.3 第 1 条：eligible=false 的策略不进排名。导出层已把 rank 置 null，
@@ -70,8 +76,8 @@ function rankText(s) {
 
 // 共用 comparator：先覆盖组（高→中→低），组内再按 rank。
 function compareStrategies(a, b) {
-  const ga = COVERAGE_ORDER[groupOf(a)];
-  const gb = COVERAGE_ORDER[groupOf(b)];
+  const ga = groupOrder(a);
+  const gb = groupOrder(b);
   if (ga !== gb) return ga - gb;
   return rankOf(a) - rankOf(b);
 }
@@ -128,7 +134,7 @@ function renderMeta(data) {
   ];
   el('research-meta').innerHTML = items.map(([k, v]) =>
     `<div class="research-meta__item"><span class="research-meta__label">${esc(k)}</span>` +
-    `<span class="research-meta__value">${esc(String(v))}</span></div>`).join('');
+    `<span class="research-meta__value">${esc(v == null ? '—' : String(v))}</span></div>`).join('');
 }
 
 function renderWarnings(data) {
@@ -148,7 +154,9 @@ function renderOverview(data) {
     (groups[g] = groups[g] || []).push(s);
   });
   let html = '';
-  COVERAGE_GROUPS.forEach(g => {
+  const groupNames = COVERAGE_GROUPS.concat(
+    Object.keys(groups).filter(g => !COVERAGE_GROUPS.includes(g)).sort());
+  groupNames.forEach(g => {
     const list = (groups[g] || []).slice().sort(compareStrategies);
     if (!list.length) return;
     // coverage_group 本身就带「覆盖」二字（高覆盖/中覆盖/低覆盖）
