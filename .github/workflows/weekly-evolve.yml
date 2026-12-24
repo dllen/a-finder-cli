@@ -128,6 +128,18 @@ jobs:
             echo "::warning::市场状态同步失败 —— 分层统计会整层退回策略层"
             echo "::warning::市场状态同步失败" >> "$GITHUB_STEP_SUMMARY"
           }
+
+      # 策略研究快照（Task 17）：除写出 site/data/research.json 外还会
+      # INSERT research_snapshots ⇒ 必须在**保存谱系之前**跑，快照行才进谱系。
+      - name: 生成策略研究快照
+        if: always()
+        run: |
+          set -uo pipefail
+          python3 scripts/generate_research.py --db hs300.db --out site/data/research.json || {
+            echo "::warning::研究快照生成失败 —— /research 页会显示「加载失败」"
+            echo "::warning::研究快照生成失败" >> "$GITHUB_STEP_SUMMARY"
+          }
+
       - name: 瘦身库（trade_plan 是派生表，可重算）
         id: slim
         if: always()

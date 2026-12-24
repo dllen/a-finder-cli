@@ -112,21 +112,23 @@ def test_cb_failure_is_tolerated():
     )
 
 
-def test_site_reports_five_steps():
-    """步骤编号 [1/5] ~ [5/5]。
+def test_site_reports_seven_steps():
+    """步骤编号 [1/7] ~ [7/7]。
 
     ⚠️ 2026-12-10：第二期加了「市场状态日表」这一步（同步市场状态），
     流水线从 4 步变成 5 步
     （同步选股 → 转债 → **市场状态** → 导出 → 简报输入）。
+    2026-12-23 Task 17 又加了「指数同步 + 研究快照」两步 ⇒ 7 步
+    （同步选股 → 转债 → 市场状态 → 指数 → 研究快照 → 导出 → 简报输入）。
     若将来再加步骤，这里要一起改。
 
     历史：2026-12-06 ETF 下线后曾从 5 步回到 4 步，
     那次改动同样是被这个测试抓出来的。
     """
     body = _cmd_site_body()
-    for tag in ("[1/5]", "[2/5]", "[3/5]", "[4/5]", "[5/5]"):
+    for tag in ("[1/7]", "[2/7]", "[3/7]", "[4/7]", "[5/7]", "[6/7]", "[7/7]"):
         assert tag in body, f"缺步骤编号 {tag}"
-    assert "[1/4]" not in body and "[4/4]" not in body, "步骤数变了但编号没改"
+    assert "[1/5]" not in body and "[5/5]" not in body, "步骤数变了但编号没改"
 
 
 def test_site_syncs_market_regime():

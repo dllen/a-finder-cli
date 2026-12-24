@@ -278,6 +278,30 @@ jobs:
           print('市场状态日表: %d 天' % n)
           "
 
+      # 研究页的两步（Task 17）：都必须在导出之前。
+      #
+      # ⚠️ 指数是「超额收益」的基准：拿不到只是没有超额结论，不能拖停导出。
+      - name: 同步沪深300 指数（研究页的超额基准）
+        if: always() && steps.trade-day.outputs.is_trade_day == 'true' && steps.plan.outputs.run == 'true'
+        run: |
+          set -uo pipefail
+          python3 scripts/sync_index_prices.py --db hs300.db || {
+            echo "::warning::指数同步失败 —— 研究页的超额指标将不可得（不算错，但没结论）"
+            echo "::warning::指数同步失败" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+      # 研究快照先写到 site/data：export_json.py 在 out/data/research.json
+      # 已存在时**保留**它（仅缺失时才从仓库默认快照兜底）⇒ 先 generate 再 export
+      # 才不会用旧快照覆盖新快照，也才能渲染 research.html。
+      - name: 生成策略研究快照
+        if: always() && steps.trade-day.outputs.is_trade_day == 'true' && steps.plan.outputs.run == 'true'
+        run: |
+          set -uo pipefail
+          python3 scripts/generate_research.py --db hs300.db --out site/data/research.json || {
+            echo "::warning::研究快照生成失败 —— /research 页会显示「加载失败」"
+            echo "::warning::研究快照生成失败" >> "$GITHUB_STEP_SUMMARY"
+          }
+
       - name: 导出静态站 + 校验产物
         id: export
         if: always() && steps.trade-day.outputs.is_trade_day == 'true' && steps.plan.outputs.run == 'true'

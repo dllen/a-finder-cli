@@ -564,3 +564,67 @@ def test_export_cache_busts_double_quoted_js_import(tmp_path, monkeypatch):
     assert export_json.export(str(db), str(out)) == 0
     src = (out / "static" / "js" / "briefing.js").read_text(encoding="utf-8")
     assert 'from "./api.js?v=' in src
+
+
+# ------------------------------------------------------------------ Task 17
+# CI / a-finder.sh 接入：指数同步 + 研究快照必须在 export 之前
+
+def _workflow_text(name):
+    return (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+
+
+def _cmd_site_body():
+    import re
+    src = (ROOT / "a-finder.sh").read_text(encoding="utf-8")
+    m = re.search(r"^cmd_site\(\) \{(.*?)^\}", src, re.S | re.M)
+    assert m, "cmd_site 函数体找不到"
+    return m.group(1)
+
+
+def test_a_finder_site_runs_research_steps():
+    src = (ROOT / "a-finder.sh").read_text(encoding="utf-8")
+    assert "sync_index_prices" in src
+    assert "generate_research" in src
+
+
+def test_a_finder_site_orders_index_research_before_export():
+    """顺序：指数同步 → 研究快照 → export。
+
+    export_json.py 在 out/data/research.json 已存在时保留它（缺失时才从
+    仓库默认快照兜底），所以先在同一个 $out 里生成新快照再导出是安全的。
+    """
+    body = _cmd_site_body()
+    index_at = body.index('run_py "$ROOT_DIR/scripts/sync_index_prices.py"')
+    research_at = body.index('run_py "$ROOT_DIR/scripts/generate_research.py"')
+    export_at = body.index('run_py "$ROOT_DIR/export_json.py"')
+    assert index_at < research_at < export_at
+
+    idx_seg = body[index_at:research_at]
+    res_seg = body[research_at:export_at]
+    assert '--db "$db"' in idx_seg
+    assert '--db "$db"' in res_seg
+    assert '--out "$out/data/research.json"' in res_seg
+    # 失败只告警不中止（与 market regime / cb-picks 同样的容错约定）
+    assert "||" in idx_seg and "WARN" in idx_seg
+    assert "||" in res_seg and "WARN" in res_seg
+
+
+def test_weekly_workflow_generates_research():
+    p = ROOT / ".github" / "workflows" / "weekly-evolve.yml"
+    if not p.exists():
+        pytest.skip("没有 weekly-evolve.yml")
+    text = p.read_text(encoding="utf-8")
+    assert "generate_research" in text
+    # 快照会写入 research_snapshots 表 ⇒ 必须在保存谱系之前
+    assert text.index("generate_research") < text.index("保存谱系到 release")
+
+
+def test_deploy_site_workflow_syncs_index_and_research_before_export():
+    text = _workflow_text("deploy-site.yml")
+    export_at = text.index("python3 export_json.py")
+    index_at = text.index("sync_index_prices.py")
+    research_at = text.index("generate_research.py")
+    assert index_at < research_at < export_at
+    # 两步都容错：外部指数源失败不该让已经同步好的当天站点不发布
+    assert "::warning::" in text[index_at:research_at]
+    assert "::warning::" in text[research_at:export_at]
