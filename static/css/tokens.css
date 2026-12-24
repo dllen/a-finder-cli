@@ -43,6 +43,13 @@
   --color-state-draft: oklch(0.55 0.02 260);
   --color-state-degraded: oklch(0.72 0.15 95);
   --color-state-rejected: oklch(0.58 0.19 25);
+  /* 徽章文字色：状态底色偏亮，逐状态选深/浅 ink，保证 WCAG AA（≥4.5:1）。 */
+  --color-state-active-ink: oklch(0.18 0.01 250);
+  --color-state-paper-ink: oklch(0.18 0.01 250);
+  --color-state-oos-ink: oklch(0.18 0.01 250);
+  --color-state-draft-ink: oklch(1 0 0);
+  --color-state-degraded-ink: oklch(0.18 0.01 250);
+  --color-state-rejected-ink: oklch(1 0 0);
 }
 
 /* Dark mode — explicit toggle */
@@ -67,6 +74,12 @@
   --color-state-draft: oklch(0.61 0.02 260);
   --color-state-degraded: oklch(0.78 0.15 95);
   --color-state-rejected: oklch(0.64 0.19 25);
+  --color-state-active-ink: oklch(0.18 0.01 250);
+  --color-state-paper-ink: oklch(0.18 0.01 250);
+  --color-state-oos-ink: oklch(0.18 0.01 250);
+  --color-state-draft-ink: oklch(0.18 0.01 250);
+  --color-state-degraded-ink: oklch(0.18 0.01 250);
+  --color-state-rejected-ink: oklch(0.18 0.01 250);
 }
 
 /* OS preference auto-dark when no explicit mode set */
@@ -92,5 +105,11 @@
     --color-state-draft: oklch(0.61 0.02 260);
     --color-state-degraded: oklch(0.78 0.15 95);
     --color-state-rejected: oklch(0.64 0.19 25);
+    --color-state-active-ink: oklch(0.18 0.01 250);
+    --color-state-paper-ink: oklch(0.18 0.01 250);
+    --color-state-oos-ink: oklch(0.18 0.01 250);
+    --color-state-draft-ink: oklch(0.18 0.01 250);
+    --color-state-degraded-ink: oklch(0.18 0.01 250);
+    --color-state-rejected-ink: oklch(0.18 0.01 250);
   }
 }
