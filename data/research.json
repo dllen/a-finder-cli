@@ -1,0 +1,4942 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-31T18:00:29",
+  "as_of_date": "2026-11-23",
+  "data_through": "2026-12-31",
+  "dataset_version": "sha256:3a0aa11ffc5d45ca",
+  "code_version": "577d23b0",
+  "config_version": "research-v1",
+  "benchmark": {
+    "id": "sh000300",
+    "name": "沪深300",
+    "source": "tencent_index"
+  },
+  "oos_split": {
+    "dev": {
+      "from": "2025-08-28",
+      "to": "2026-08-24"
+    },
+    "holdout": {
+      "from": "2026-09-08",
+      "to": "2026-11-23"
+    },
+    "embargo_days": 10,
+    "caveat": "策略代码自 2026-09-08 起未改动；期间配额被进化机制调整（strategy_config v1→v2）"
+  },
+  "max_possible_coverage": 0.7333,
+  "data_warnings": [
+    {
+      "date": "2026-12-31",
+      "issue": "行情不完整：117/280 只"
+    },
+    {
+      "date": "2026-12-08",
+      "issue": "复权口径混用（none + qfq）"
+    },
+    {
+      "date": "2026-12-09",
+      "issue": "复权口径混用（none + qfq）"
+    },
+    {
+      "date": "2026-12-24",
+      "issue": "复权口径混用（none + qfq）"
+    },
+    {
+      "date": "2026-12-31",
+      "issue": "高股息+低波防御：5% 的权重落在恒定因子上（不报错、零区分度）"
+    },
+    {
+      "date": "2026-12-31",
+      "issue": "医药多因子价值+质量：25% 的权重落在恒定因子上（不报错、零区分度）"
+    }
+  ],
+  "strategies": [
+    {
+      "strategy_id": "box_breakout",
+      "display_name": "箱体突破",
+      "family": "信号策略",
+      "raw_name_variants": [
+        "箱体突破"
+      ],
+      "state": "BACKTESTED",
+      "state_reason": "有回测结果，尚未做样本外验证",
+      "state_evidence": {
+        "backtested": 1,
+        "live_judged": 0
+      },
+      "sample": {
+        "live": 0,
+        "replay": 12,
+        "judged": 12,
+        "since": "2025-09-08",
+        "until": "2025-09-08"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "UNAVAILABLE",
+          "reason": "换手率不可得",
+          "needs": "补足调仓记录",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 0,
+        "partial": 0,
+        "unavailable": 4,
+        "eligible": true
+      },
+      "score": {
+        "total": null,
+        "coverage": 0.0,
+        "coverage_group": "低覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无样本外结果",
+            "needs": "补足已判定样本 + index_prices 基准",
+            "unavailable_sub": [
+              "样本外超额收益",
+              "样本外 Sharpe"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "分年份胜率",
+              "分市场状态胜率",
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "最大回撤",
+              "Sortino",
+              "回撤恢复天数"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "换手率",
+              "交易成本",
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": null,
+        "stock_excess": null,
+        "portfolio_positive_period": null,
+        "portfolio_excess": null,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 0
+      },
+      "risk": {
+        "annual_return": null,
+        "annual_excess": null,
+        "max_drawdown": null,
+        "annual_vol": null,
+        "sharpe": null,
+        "sortino": null,
+        "calmar": null,
+        "turnover": null,
+        "cost": null,
+        "cost_note": null,
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "不可得",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 12
+        },
+        "holdout": {
+          "n": 0,
+          "excess": null,
+          "sharpe": null
+        },
+        "by_year": [],
+        "by_regime": [],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": []
+    },
+    {
+      "strategy_id": "new_high",
+      "display_name": "新高突破",
+      "family": "信号策略",
+      "raw_name_variants": [
+        "新高突破"
+      ],
+      "state": "BACKTESTED",
+      "state_reason": "有回测结果，尚未做样本外验证",
+      "state_evidence": {
+        "backtested": 1,
+        "live_judged": 0
+      },
+      "sample": {
+        "live": 0,
+        "replay": 24,
+        "judged": 24,
+        "since": "2025-09-08",
+        "until": "2025-09-08"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "UNAVAILABLE",
+          "reason": "换手率不可得",
+          "needs": "补足调仓记录",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 0,
+        "partial": 0,
+        "unavailable": 4,
+        "eligible": true
+      },
+      "score": {
+        "total": null,
+        "coverage": 0.0,
+        "coverage_group": "低覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无样本外结果",
+            "needs": "补足已判定样本 + index_prices 基准",
+            "unavailable_sub": [
+              "样本外超额收益",
+              "样本外 Sharpe"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "分年份胜率",
+              "分市场状态胜率",
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "最大回撤",
+              "Sortino",
+              "回撤恢复天数"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "换手率",
+              "交易成本",
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": null,
+        "stock_excess": null,
+        "portfolio_positive_period": null,
+        "portfolio_excess": null,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 0
+      },
+      "risk": {
+        "annual_return": null,
+        "annual_excess": null,
+        "max_drawdown": null,
+        "annual_vol": null,
+        "sharpe": null,
+        "sortino": null,
+        "calmar": null,
+        "turnover": null,
+        "cost": null,
+        "cost_note": null,
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "不可得",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 24
+        },
+        "holdout": {
+          "n": 0,
+          "excess": null,
+          "sharpe": null
+        },
+        "by_year": [],
+        "by_regime": [],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": []
+    },
+    {
+      "strategy_id": "bollinger_rebound",
+      "display_name": "布林超卖反弹",
+      "family": "信号策略",
+      "raw_name_variants": [
+        "布林超卖反弹"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 93 个已判定样本，胜率 24.7%",
+      "state_evidence": {
+        "live_samples": 93,
+        "live_judged": 93,
+        "live_win_rate": 0.2473,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 93,
+        "replay": 118,
+        "judged": 211,
+        "since": "2025-09-01",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 1.2324,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 1,
+        "partial": 0,
+        "unavailable": 3,
+        "eligible": false
+      },
+      "score": {
+        "total": 7.6,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 7.2,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 14.3,
+              "oos_sharpe": 0.0
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 3.5,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 0.0,
+              "regime_win_rate": 7.1
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 19.1,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 14.3,
+              "sortino": 0.0,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 7.1,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 7.1,
+              "cost": 7.1
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.1053,
+        "stock_excess": 0.1053,
+        "portfolio_positive_period": 0.0,
+        "portfolio_excess": 0.2,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.4824242946629934,
+        "annual_excess": -0.2906,
+        "max_drawdown": -0.122497,
+        "annual_vol": 0.0536,
+        "sharpe": -12.1105,
+        "sortino": -12.1105,
+        "calmar": -3.9383,
+        "turnover": 1.2324,
+        "cost": 0.002495,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 173
+        },
+        "holdout": {
+          "n": 38,
+          "excess": -0.017172,
+          "sharpe": -12.1105
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 38,
+            "judged": 38,
+            "win_rate": 0.1053
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 24,
+            "judged": 24,
+            "win_rate": 0.1667
+          },
+          {
+            "regime": "sideways",
+            "n": 14,
+            "judged": 14,
+            "win_rate": 0.0
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 0 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "kdj_cross",
+      "display_name": "KDJ低位金叉",
+      "family": "信号策略",
+      "raw_name_variants": [
+        "KDJ低位金叉"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 1716 个已判定样本，胜率 34.8%",
+      "state_evidence": {
+        "live_samples": 1716,
+        "live_judged": 1716,
+        "live_win_rate": 0.3485,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 1716,
+        "replay": 2192,
+        "judged": 3908,
+        "since": "2025-08-28",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "oos_excess": 0.007246,
+            "threshold": 0.0
+          }
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "FAIL",
+          "reason": "依赖单一年份或少数极端个股",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "worst_year_excess": -0.005421,
+            "excess_without_top1": 0.007096
+          }
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 1.4044,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 3,
+        "fail": 2,
+        "partial": 0,
+        "unavailable": 1,
+        "eligible": false
+      },
+      "score": {
+        "total": 21.1,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 39.2,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 71.4,
+              "oos_sharpe": 7.1
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 14.3,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 14.3,
+              "regime_win_rate": 14.3
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 28.6,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 35.7,
+              "sortino": 7.1,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 0.0,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 0.0,
+              "cost": 0.0
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.2473,
+        "stock_excess": 0.4162,
+        "portfolio_positive_period": 0.0,
+        "portfolio_excess": 0.6,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.25877564739961345,
+        "annual_excess": 0.0468,
+        "max_drawdown": -0.057684,
+        "annual_vol": 0.0276,
+        "sharpe": -10.7645,
+        "sortino": -10.7645,
+        "calmar": -4.4861,
+        "turnover": 1.4044,
+        "cost": 0.00272,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 3053
+        },
+        "holdout": {
+          "n": 728,
+          "excess": 0.007246,
+          "sharpe": -10.7645
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 728,
+            "judged": 728,
+            "win_rate": 0.2473
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 449,
+            "judged": 449,
+            "win_rate": 0.2428
+          },
+          {
+            "regime": "sideways",
+            "n": 279,
+            "judged": 279,
+            "win_rate": 0.2545
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 0 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "volume_price",
+      "display_name": "量价齐升",
+      "family": "信号策略",
+      "raw_name_variants": [
+        "量价齐升"
+      ],
+      "state": "REJECTED",
+      "state_reason": "样本外验证未通过",
+      "state_evidence": {
+        "oos_failed": 1,
+        "live_judged": 416,
+        "oos_excess": -0.012648,
+        "oos_threshold": 0.0
+      },
+      "sample": {
+        "live": 416,
+        "replay": 981,
+        "judged": 1397,
+        "since": "2026-06-01",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "FAIL",
+          "reason": "样本外超额收益未超过阈值",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "oos_excess": -0.012648,
+            "threshold": 0.0
+          }
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "FAIL",
+          "reason": "依赖单一年份或少数极端个股",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "worst_year_excess": -0.011693,
+            "excess_without_top1": -0.012727
+          }
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 0.871,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 3,
+        "partial": 0,
+        "unavailable": 1,
+        "eligible": false
+      },
+      "score": {
+        "total": 30.8,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 32.1,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 21.4,
+              "oos_sharpe": 42.9
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 28.6,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 28.6,
+              "regime_win_rate": 28.6
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 45.3,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 42.9,
+              "sortino": 50.0,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 50.0,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 50.0,
+              "cost": 50.0
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.2763,
+        "stock_excess": 0.2833,
+        "portfolio_positive_period": 0.0,
+        "portfolio_excess": 0.6,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.17413057547939226,
+        "annual_excess": 0.2636,
+        "max_drawdown": -0.037249,
+        "annual_vol": 0.0534,
+        "sharpe": -3.5464,
+        "sortino": -3.5464,
+        "calmar": -4.6748,
+        "turnover": 0.871,
+        "cost": 0.001723,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 82
+        },
+        "holdout": {
+          "n": 1292,
+          "excess": -0.012648,
+          "sharpe": -3.5464
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 1292,
+            "judged": 1292,
+            "win_rate": 0.2763
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 590,
+            "judged": 590,
+            "win_rate": 0.3932
+          },
+          {
+            "regime": "sideways",
+            "n": 702,
+            "judged": 702,
+            "win_rate": 0.1781
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 3 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "ma_breakout",
+      "display_name": "多均线突破",
+      "family": "均线",
+      "raw_name_variants": [
+        "多均线突破"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 23 个已判定样本，胜率 39.1%",
+      "state_evidence": {
+        "live_samples": 23,
+        "live_judged": 23,
+        "live_win_rate": 0.3913,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 23,
+        "replay": 7,
+        "judged": 30,
+        "since": "2025-09-08",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 0.9189,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 1,
+        "partial": 0,
+        "unavailable": 3,
+        "eligible": false
+      },
+      "score": {
+        "total": 39.1,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 35.7,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 35.7,
+              "oos_sharpe": 35.7
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 53.5,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 57.1,
+              "regime_win_rate": 50.0
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 57.2,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 92.9,
+              "sortino": 35.7,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 35.7,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 35.7,
+              "cost": 35.7
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.3913,
+        "stock_excess": 0.3478,
+        "portfolio_positive_period": 0.0,
+        "portfolio_excess": 0.6,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.08230679551598152,
+        "annual_excess": 0.2266,
+        "max_drawdown": -0.016898,
+        "annual_vol": 0.0177,
+        "sharpe": -4.8301,
+        "sortino": -4.8301,
+        "calmar": -4.8708,
+        "turnover": 0.9189,
+        "cost": 0.001872,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 7
+        },
+        "holdout": {
+          "n": 23,
+          "excess": -0.010464,
+          "sharpe": -4.8301
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 23,
+            "judged": 23,
+            "win_rate": 0.3913
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 15,
+            "judged": 15,
+            "win_rate": 0.4667
+          },
+          {
+            "regime": "sideways",
+            "n": 8,
+            "judged": 8,
+            "win_rate": 0.25
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 2 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "ma_pullback",
+      "display_name": "多均线回踩",
+      "family": "均线",
+      "raw_name_variants": [
+        "多均线回踩"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 72 个已判定样本，胜率 41.7%",
+      "state_evidence": {
+        "live_samples": 72,
+        "live_judged": 72,
+        "live_win_rate": 0.4167,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 72,
+        "replay": 15,
+        "judged": 87,
+        "since": "2025-09-08",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 0.7845,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 1,
+        "partial": 0,
+        "unavailable": 3,
+        "eligible": false
+      },
+      "score": {
+        "total": 48.8,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 42.8,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 7.1,
+              "oos_sharpe": 78.6
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 64.3,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 64.3,
+              "regime_win_rate": 64.3
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 69.1,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 85.7,
+              "sortino": 78.6,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 60.7,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 57.1,
+              "cost": 64.3
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.4167,
+        "stock_excess": 0.3056,
+        "portfolio_positive_period": 0.2,
+        "portfolio_excess": 0.6,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.06681158757195171,
+        "annual_excess": 0.207,
+        "max_drawdown": -0.024441,
+        "annual_vol": 0.051,
+        "sharpe": -1.3331,
+        "sortino": -1.8888,
+        "calmar": -2.7336,
+        "turnover": 0.7845,
+        "cost": 0.001584,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 15
+        },
+        "holdout": {
+          "n": 72,
+          "excess": -0.01744,
+          "sharpe": -1.3331
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 72,
+            "judged": 72,
+            "win_rate": 0.4167
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 35,
+            "judged": 35,
+            "win_rate": 0.4571
+          },
+          {
+            "regime": "sideways",
+            "n": 37,
+            "judged": 37,
+            "win_rate": 0.3784
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 2 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "ma_trend",
+      "display_name": "多均线趋势",
+      "family": "均线",
+      "raw_name_variants": [
+        "多均线趋势"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 35 个已判定样本，胜率 45.7%",
+      "state_evidence": {
+        "live_samples": 35,
+        "live_judged": 35,
+        "live_win_rate": 0.4571,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 35,
+        "replay": 11,
+        "judged": 46,
+        "since": "2025-09-08",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 0.5913,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 1,
+        "partial": 0,
+        "unavailable": 3,
+        "eligible": false
+      },
+      "score": {
+        "total": 49.4,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 42.9,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 28.6,
+              "oos_sharpe": 57.1
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 78.6,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 78.6,
+              "regime_win_rate": 78.6
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 45.3,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 28.6,
+              "sortino": 64.3,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 78.6,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 78.6,
+              "cost": 78.6
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.4571,
+        "stock_excess": 0.4,
+        "portfolio_positive_period": 0.2,
+        "portfolio_excess": 0.6,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.32667409857609786,
+        "annual_excess": -0.0554,
+        "max_drawdown": -0.075477,
+        "annual_vol": 0.1244,
+        "sharpe": -3.1022,
+        "sortino": -3.1348,
+        "calmar": -4.3281,
+        "turnover": 0.5913,
+        "cost": 0.001255,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 11
+        },
+        "holdout": {
+          "n": 35,
+          "excess": -0.012135,
+          "sharpe": -3.1022
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 35,
+            "judged": 35,
+            "win_rate": 0.4571
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 19,
+            "judged": 19,
+            "win_rate": 0.4737
+          },
+          {
+            "regime": "sideways",
+            "n": 16,
+            "judged": 16,
+            "win_rate": 0.4375
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 2 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "ma_watch",
+      "display_name": "均线观察",
+      "family": "均线",
+      "raw_name_variants": [
+        "均线观察"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 688 个已判定样本，胜率 42.3%",
+      "state_evidence": {
+        "live_samples": 688,
+        "live_judged": 688,
+        "live_win_rate": 0.423,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 688,
+        "replay": 0,
+        "judged": 688,
+        "since": "2025-10-29",
+        "until": "2026-11-11"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "PARTIAL",
+          "reason": "容量近似不可得（无市值字段）",
+          "needs": "市值数据（用于容量近似）",
+          "unavailable_sub": [
+            "容量"
+          ],
+          "evidence": {
+            "turnover": 0.4499,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 0,
+        "partial": 1,
+        "unavailable": 3,
+        "eligible": true
+      },
+      "score": {
+        "total": 24.8,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": 2,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 14.3,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 0.0,
+              "oos_sharpe": 28.6
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 28.6,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 21.4,
+              "regime_win_rate": 35.7
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 23.8,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 0.0,
+              "sortino": 28.6,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 85.7,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 85.7,
+              "cost": 85.7
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.2553,
+        "stock_excess": 0.4468,
+        "portfolio_positive_period": 0.0,
+        "portfolio_excess": 0.4,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.6697001926645816,
+        "annual_excess": -0.216,
+        "max_drawdown": -0.197315,
+        "annual_vol": 0.2067,
+        "sharpe": -5.1554,
+        "sortino": -5.1554,
+        "calmar": -3.3941,
+        "turnover": 0.4499,
+        "cost": 0.001011,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 594
+        },
+        "holdout": {
+          "n": 94,
+          "excess": -0.019598,
+          "sharpe": -5.1554
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 94,
+            "judged": 94,
+            "win_rate": 0.2553
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 34,
+            "judged": 34,
+            "win_rate": 0.5294
+          },
+          {
+            "regime": "sideways",
+            "n": 60,
+            "judged": 60,
+            "win_rate": 0.1
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 1 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "box_pullback",
+      "display_name": "震荡市精准回踩",
+      "family": "均线",
+      "raw_name_variants": [
+        "震荡市精准回踩"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 962 个已判定样本，胜率 41.5%",
+      "state_evidence": {
+        "live_samples": 962,
+        "live_judged": 962,
+        "live_win_rate": 0.4148,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 962,
+        "replay": 953,
+        "judged": 1915,
+        "since": "2025-08-28",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "oos_excess": 0.022669,
+            "threshold": 0.0
+          }
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "FAIL",
+          "reason": "依赖单一年份或少数极端个股",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "worst_year_excess": -1.3e-05,
+            "excess_without_top1": 0.022195
+          }
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 1.0747,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 3,
+        "fail": 2,
+        "partial": 0,
+        "unavailable": 1,
+        "eligible": false
+      },
+      "score": {
+        "total": 67.7,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 89.3,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 92.9,
+              "oos_sharpe": 85.7
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 85.7,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 85.7,
+              "regime_win_rate": 85.7
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 86.9,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 78.6,
+              "sortino": 85.7,
+              "recovery_days": 96.4
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 21.4,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 21.4,
+              "cost": 21.4
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.484,
+        "stock_excess": 0.669,
+        "portfolio_positive_period": 0.4,
+        "portfolio_excess": 0.4,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.1022208738685928,
+        "annual_excess": 0.2237,
+        "max_drawdown": -0.02559,
+        "annual_vol": 0.0999,
+        "sharpe": -1.0368,
+        "sortino": -1.6001,
+        "calmar": -3.9946,
+        "turnover": 1.0747,
+        "cost": 0.002231,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": 20,
+        "recovery_status": "已恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 1547
+        },
+        "holdout": {
+          "n": 281,
+          "excess": 0.022669,
+          "sharpe": -1.0368
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 281,
+            "judged": 281,
+            "win_rate": 0.484
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 170,
+            "judged": 170,
+            "win_rate": 0.5882
+          },
+          {
+            "regime": "sideways",
+            "n": 111,
+            "judged": 111,
+            "win_rate": 0.3243
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 0 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "bear_oversold",
+      "display_name": "熊市超跌反弹",
+      "family": "均线",
+      "raw_name_variants": [],
+      "state": "DISCOVERED",
+      "state_reason": "已注册，尚未产出选股",
+      "state_evidence": {
+        "registered": 1
+      },
+      "sample": {
+        "live": 0,
+        "replay": 0,
+        "judged": 0,
+        "since": null,
+        "until": null
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "UNAVAILABLE",
+          "reason": "换手率不可得",
+          "needs": "补足调仓记录",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 0,
+        "partial": 0,
+        "unavailable": 4,
+        "eligible": true
+      },
+      "score": {
+        "total": null,
+        "coverage": 0.0,
+        "coverage_group": "低覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无样本外结果",
+            "needs": "补足已判定样本 + index_prices 基准",
+            "unavailable_sub": [
+              "样本外超额收益",
+              "样本外 Sharpe"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "分年份胜率",
+              "分市场状态胜率",
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "最大回撤",
+              "Sortino",
+              "回撤恢复天数"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "换手率",
+              "交易成本",
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": null,
+        "stock_excess": null,
+        "portfolio_positive_period": null,
+        "portfolio_excess": null,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 0
+      },
+      "risk": {
+        "annual_return": null,
+        "annual_excess": null,
+        "max_drawdown": null,
+        "annual_vol": null,
+        "sharpe": null,
+        "sortino": null,
+        "calmar": null,
+        "turnover": null,
+        "cost": null,
+        "cost_note": null,
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "不可得",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 0
+        },
+        "holdout": {
+          "n": 0,
+          "excess": null,
+          "sharpe": null
+        },
+        "by_year": [],
+        "by_regime": [],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": []
+    },
+    {
+      "strategy_id": "pullback_buy",
+      "display_name": "回调买入",
+      "family": "买入信号",
+      "raw_name_variants": [
+        "回调买入"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 3554 个已判定样本，胜率 44.3%",
+      "state_evidence": {
+        "live_samples": 3554,
+        "live_judged": 3554,
+        "live_win_rate": 0.4426,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 3554,
+        "replay": 0,
+        "judged": 3554,
+        "since": "2025-09-01",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "oos_excess": 0.016409,
+            "threshold": 0.0
+          }
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "PARTIAL",
+          "reason": "行业分层不可得（行业分类 0/331）",
+          "needs": "补齐行业分类数据",
+          "unavailable_sub": [
+            "行业分层"
+          ],
+          "evidence": {
+            "worst_year_excess": 0.000576,
+            "excess_without_top1": 0.015979
+          }
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 0.7273,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 3,
+        "fail": 1,
+        "partial": 1,
+        "unavailable": 1,
+        "eligible": false
+      },
+      "score": {
+        "total": 58.9,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 75.0,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 85.7,
+              "oos_sharpe": 64.3
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 71.4,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 71.4,
+              "regime_win_rate": 71.4
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 57.1,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 71.4,
+              "sortino": 57.1,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 71.4,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 71.4,
+              "cost": 71.4
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.4278,
+        "stock_excess": 0.5625,
+        "portfolio_positive_period": 0.4,
+        "portfolio_excess": 0.8,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.11779199908886162,
+        "annual_excess": 0.2812,
+        "max_drawdown": -0.02612,
+        "annual_vol": 0.0444,
+        "sharpe": -2.7951,
+        "sortino": -3.2293,
+        "calmar": -4.5096,
+        "turnover": 0.7273,
+        "cost": 0.001502,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 2685
+        },
+        "holdout": {
+          "n": 720,
+          "excess": 0.016409,
+          "sharpe": -2.7951
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 720,
+            "judged": 720,
+            "win_rate": 0.4278
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 394,
+            "judged": 394,
+            "win_rate": 0.3985
+          },
+          {
+            "regime": "sideways",
+            "n": 326,
+            "judged": 326,
+            "win_rate": 0.4632
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 0 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "rsi_oversold",
+      "display_name": "RSI超卖",
+      "family": "买入信号",
+      "raw_name_variants": [
+        "RSI超卖"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 85 个已判定样本，胜率 62.4%",
+      "state_evidence": {
+        "live_samples": 85,
+        "live_judged": 85,
+        "live_win_rate": 0.6235,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 85,
+        "replay": 0,
+        "judged": 85,
+        "since": "2026-06-09",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 0.7543,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 1,
+        "partial": 0,
+        "unavailable": 3,
+        "eligible": false
+      },
+      "score": {
+        "total": 42.3,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 75.0,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 57.1,
+              "oos_sharpe": 92.9
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 3.5,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 7.1,
+              "regime_win_rate": 0.0
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 64.3,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 57.1,
+              "sortino": 92.9,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 60.7,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 64.3,
+              "cost": 57.1
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.125,
+        "stock_excess": 0.125,
+        "portfolio_positive_period": 0.2,
+        "portfolio_excess": 0.8,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": 0.14885035027966276,
+        "annual_excess": 0.6953,
+        "max_drawdown": -0.030247,
+        "annual_vol": 0.1653,
+        "sharpe": 0.9066,
+        "sortino": 2.2065,
+        "calmar": 4.9212,
+        "turnover": 0.7543,
+        "cost": 0.001587,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 77
+        },
+        "holdout": {
+          "n": 8,
+          "excess": -0.003511,
+          "sharpe": 0.9066
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 8,
+            "judged": 8,
+            "win_rate": 0.125
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 1,
+            "judged": 1,
+            "win_rate": 0.0
+          },
+          {
+            "regime": "sideways",
+            "n": 7,
+            "judged": 7,
+            "win_rate": 0.1429
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 3 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "macd_golden",
+      "display_name": "MACD金叉",
+      "family": "买入信号",
+      "raw_name_variants": [
+        "MACD金叉"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 168 个已判定样本，胜率 50.0%",
+      "state_evidence": {
+        "live_samples": 168,
+        "live_judged": 168,
+        "live_win_rate": 0.5,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 168,
+        "replay": 0,
+        "judged": 168,
+        "since": "2025-09-24",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 0.97,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 1,
+        "partial": 0,
+        "unavailable": 3,
+        "eligible": false
+      },
+      "score": {
+        "total": 39.2,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 46.5,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 42.9,
+              "oos_sharpe": 50.0
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 53.5,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 50.0,
+              "regime_win_rate": 57.1
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 45.3,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 50.0,
+              "sortino": 42.9,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 28.6,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 28.6,
+              "cost": 28.6
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.375,
+        "stock_excess": 0.3125,
+        "portfolio_positive_period": 0.2,
+        "portfolio_excess": 0.2,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.12358084770917221,
+        "annual_excess": 0.1962,
+        "max_drawdown": -0.032461,
+        "annual_vol": 0.0416,
+        "sharpe": -3.1497,
+        "sortino": -4.3066,
+        "calmar": -3.8071,
+        "turnover": 0.97,
+        "cost": 0.002058,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 152
+        },
+        "holdout": {
+          "n": 16,
+          "excess": -0.008712,
+          "sharpe": -3.1497
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 16,
+            "judged": 16,
+            "win_rate": 0.375
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 7,
+            "judged": 7,
+            "win_rate": 0.2857
+          },
+          {
+            "regime": "sideways",
+            "n": 9,
+            "judged": 9,
+            "win_rate": 0.4444
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 1 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "macd_dead",
+      "display_name": "MACD死叉",
+      "family": "买入信号",
+      "raw_name_variants": [],
+      "state": "DISCOVERED",
+      "state_reason": "已注册，尚未产出选股",
+      "state_evidence": {
+        "registered": 1
+      },
+      "sample": {
+        "live": 0,
+        "replay": 0,
+        "judged": 0,
+        "since": null,
+        "until": null
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "UNAVAILABLE",
+          "reason": "换手率不可得",
+          "needs": "补足调仓记录",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 0,
+        "partial": 0,
+        "unavailable": 4,
+        "eligible": true
+      },
+      "score": {
+        "total": null,
+        "coverage": 0.0,
+        "coverage_group": "低覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无样本外结果",
+            "needs": "补足已判定样本 + index_prices 基准",
+            "unavailable_sub": [
+              "样本外超额收益",
+              "样本外 Sharpe"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "分年份胜率",
+              "分市场状态胜率",
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "最大回撤",
+              "Sortino",
+              "回撤恢复天数"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "换手率",
+              "交易成本",
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": null,
+        "stock_excess": null,
+        "portfolio_positive_period": null,
+        "portfolio_excess": null,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 0
+      },
+      "risk": {
+        "annual_return": null,
+        "annual_excess": null,
+        "max_drawdown": null,
+        "annual_vol": null,
+        "sharpe": null,
+        "sortino": null,
+        "calmar": null,
+        "turnover": null,
+        "cost": null,
+        "cost_note": null,
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "不可得",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 0
+        },
+        "holdout": {
+          "n": 0,
+          "excess": null,
+          "sharpe": null
+        },
+        "by_year": [],
+        "by_regime": [],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": []
+    },
+    {
+      "strategy_id": "ma_breakdown",
+      "display_name": "均线跌破",
+      "family": "买入信号",
+      "raw_name_variants": [],
+      "state": "DISCOVERED",
+      "state_reason": "已注册，尚未产出选股",
+      "state_evidence": {
+        "registered": 1
+      },
+      "sample": {
+        "live": 0,
+        "replay": 0,
+        "judged": 0,
+        "since": null,
+        "until": null
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "UNAVAILABLE",
+          "reason": "换手率不可得",
+          "needs": "补足调仓记录",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 0,
+        "partial": 0,
+        "unavailable": 4,
+        "eligible": true
+      },
+      "score": {
+        "total": null,
+        "coverage": 0.0,
+        "coverage_group": "低覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无样本外结果",
+            "needs": "补足已判定样本 + index_prices 基准",
+            "unavailable_sub": [
+              "样本外超额收益",
+              "样本外 Sharpe"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "分年份胜率",
+              "分市场状态胜率",
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "最大回撤",
+              "Sortino",
+              "回撤恢复天数"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "换手率",
+              "交易成本",
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": null,
+        "stock_excess": null,
+        "portfolio_positive_period": null,
+        "portfolio_excess": null,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 0
+      },
+      "risk": {
+        "annual_return": null,
+        "annual_excess": null,
+        "max_drawdown": null,
+        "annual_vol": null,
+        "sharpe": null,
+        "sortino": null,
+        "calmar": null,
+        "turnover": null,
+        "cost": null,
+        "cost_note": null,
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "不可得",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 0
+        },
+        "holdout": {
+          "n": 0,
+          "excess": null,
+          "sharpe": null
+        },
+        "by_year": [],
+        "by_regime": [],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": []
+    },
+    {
+      "strategy_id": "ma_breakout_signal",
+      "display_name": "均线突破",
+      "family": "买入信号",
+      "raw_name_variants": [
+        "均线突破"
+      ],
+      "state": "REJECTED",
+      "state_reason": "样本外验证未通过",
+      "state_evidence": {
+        "oos_failed": 1,
+        "live_judged": 689,
+        "oos_excess": -0.003478,
+        "oos_threshold": 0.0
+      },
+      "sample": {
+        "live": 689,
+        "replay": 0,
+        "judged": 689,
+        "since": "2025-08-28",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "FAIL",
+          "reason": "样本外超额收益未超过阈值",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "oos_excess": -0.003478,
+            "threshold": 0.0
+          }
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "FAIL",
+          "reason": "依赖单一年份或少数极端个股",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "worst_year_excess": 0.001822,
+            "excess_without_top1": -0.004537
+          }
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 1.1125,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 3,
+        "partial": 0,
+        "unavailable": 1,
+        "eligible": false
+      },
+      "score": {
+        "total": 30.7,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 42.8,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 64.3,
+              "oos_sharpe": 21.4
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 42.9,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 42.9,
+              "regime_win_rate": 42.9
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 28.6,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 21.4,
+              "sortino": 21.4,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 14.3,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 14.3,
+              "cost": 14.3
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.3524,
+        "stock_excess": 0.4381,
+        "portfolio_positive_period": 0.2,
+        "portfolio_excess": 0.6,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.46460410464974855,
+        "annual_excess": -0.0871,
+        "max_drawdown": -0.116583,
+        "annual_vol": 0.1066,
+        "sharpe": -5.7472,
+        "sortino": -6.1157,
+        "calmar": -3.9852,
+        "turnover": 1.1125,
+        "cost": 0.002348,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 576
+        },
+        "holdout": {
+          "n": 105,
+          "excess": -0.003478,
+          "sharpe": -5.7472
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 105,
+            "judged": 105,
+            "win_rate": 0.3524
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 56,
+            "judged": 56,
+            "win_rate": 0.4464
+          },
+          {
+            "regime": "sideways",
+            "n": 49,
+            "judged": 49,
+            "win_rate": 0.2449
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 0 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "momentum_breakout",
+      "display_name": "动量突破",
+      "family": "买入信号",
+      "raw_name_variants": [
+        "动量突破"
+      ],
+      "state": "REJECTED",
+      "state_reason": "样本外验证未通过",
+      "state_evidence": {
+        "oos_failed": 1,
+        "live_judged": 1422,
+        "oos_excess": -0.008544,
+        "oos_threshold": 0.0
+      },
+      "sample": {
+        "live": 1422,
+        "replay": 0,
+        "judged": 1422,
+        "since": "2025-08-28",
+        "until": "2026-11-18"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "kind": "纯行情因子"
+          }
+        },
+        {
+          "id": "oos_economic",
+          "result": "FAIL",
+          "reason": "样本外超额收益未超过阈值",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "oos_excess": -0.008544,
+            "threshold": 0.0
+          }
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "FAIL",
+          "reason": "依赖单一年份或少数极端个股",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "worst_year_excess": 0.00538,
+            "excess_without_top1": -0.009719
+          }
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "FAIL",
+          "reason": "换手率超出目标资金规模可行范围",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "turnover": 0.8732,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 3,
+        "partial": 0,
+        "unavailable": 1,
+        "eligible": false
+      },
+      "score": {
+        "total": 25.4,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 32.1,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 50.0,
+              "oos_sharpe": 14.3
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 28.6,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 35.7,
+              "regime_win_rate": 21.4
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 21.4,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 7.1,
+              "sortino": 14.3,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 42.9,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 42.9,
+              "cost": 42.9
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.3333,
+        "stock_excess": 0.5278,
+        "portfolio_positive_period": 0.2,
+        "portfolio_excess": 0.2,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.6584915895939694,
+        "annual_excess": -0.2494,
+        "max_drawdown": -0.191982,
+        "annual_vol": 0.1575,
+        "sharpe": -6.612,
+        "sortino": -6.7012,
+        "calmar": -3.43,
+        "turnover": 0.8732,
+        "cost": 0.001807,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 1276
+        },
+        "holdout": {
+          "n": 108,
+          "excess": -0.008544,
+          "sharpe": -6.612
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 108,
+            "judged": 108,
+            "win_rate": 0.3333
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 78,
+            "judged": 78,
+            "win_rate": 0.4103
+          },
+          {
+            "regime": "sideways",
+            "n": 30,
+            "judged": 30,
+            "win_rate": 0.1333
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 0 期按空仓 0 收益计入，空仓期不算正收益期"
+      ]
+    },
+    {
+      "strategy_id": "dividend_lowvol_defensive",
+      "display_name": "高股息+低波防御",
+      "family": "多因子",
+      "raw_name_variants": [
+        "高股息+低波防御"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 5807 个已判定样本，胜率 46.5%",
+      "state_evidence": {
+        "live_samples": 5807,
+        "live_judged": 5807,
+        "live_win_rate": 0.4653,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 5807,
+        "replay": 0,
+        "judged": 5807,
+        "since": "2025-08-28",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PARTIAL",
+          "reason": "基本面因子无 available_at/公告日，时点不可验证",
+          "needs": "财务公告日时点化（fundamentals 带 available_at）",
+          "unavailable_sub": [
+            "基本面时点"
+          ],
+          "evidence": {}
+        },
+        {
+          "id": "oos_economic",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "oos_excess": 0.025667,
+            "threshold": 0.0
+          }
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "FAIL",
+          "reason": "依赖单一年份或少数极端个股",
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "worst_year_excess": -0.004943,
+            "excess_without_top1": 0.025567
+          }
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "PARTIAL",
+          "reason": "容量近似不可得（无市值字段）",
+          "needs": "市值数据（用于容量近似）",
+          "unavailable_sub": [
+            "容量"
+          ],
+          "evidence": {
+            "turnover": 0.0206,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 1,
+        "partial": 2,
+        "unavailable": 1,
+        "eligible": false
+      },
+      "score": {
+        "total": 84.8,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 100.0,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 100.0,
+              "oos_sharpe": 100.0
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 100.0,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 100.0,
+              "regime_win_rate": 100.0
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 98.8,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 100.0,
+              "sortino": 100.0,
+              "recovery_days": 96.4
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 100.0,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 100.0,
+              "cost": 100.0
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.5267,
+        "stock_excess": 0.6416,
+        "portfolio_positive_period": 0.6,
+        "portfolio_excess": 0.8,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": 0.11100891865140872,
+        "annual_excess": 0.5255,
+        "max_drawdown": -0.011386,
+        "annual_vol": 0.0608,
+        "sharpe": 1.7606,
+        "sortino": 4.3154,
+        "calmar": 9.7496,
+        "turnover": 0.0206,
+        "cost": 4.6e-05,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": 20,
+        "recovery_status": "已恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 4728
+        },
+        "holdout": {
+          "n": 879,
+          "excess": 0.025667,
+          "sharpe": 1.7606
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 879,
+            "judged": 879,
+            "win_rate": 0.5267
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 482,
+            "judged": 482,
+            "win_rate": 0.5498
+          },
+          {
+            "regime": "sideways",
+            "n": 397,
+            "judged": 397,
+            "win_rate": 0.4987
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {
+        "dead": [
+          "cash_div_ratio"
+        ],
+        "weight_share": 0.05,
+        "note": "5% 的权重落在恒定因子上（不报错、零区分度）"
+      },
+      "caveats": [
+        "基本面因子为 2026-10-25 单日快照，准封存区间内未更新 ⇒ 样本外结论降级",
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 0 期按空仓 0 收益计入，空仓期不算正收益期",
+        "5% 的权重落在恒定因子上（不报错、零区分度）"
+      ]
+    },
+    {
+      "strategy_id": "pharma_quality_value",
+      "display_name": "医药多因子价值+质量",
+      "family": "多因子",
+      "raw_name_variants": [
+        "医药多因子价值+质量"
+      ],
+      "state": "PAPER_TRADING",
+      "state_reason": "前向 148 个已判定样本，胜率 41.9%",
+      "state_evidence": {
+        "live_samples": 148,
+        "live_judged": 148,
+        "live_win_rate": 0.4189,
+        "min_live": 20
+      },
+      "sample": {
+        "live": 148,
+        "replay": 0,
+        "judged": 148,
+        "since": "2026-04-08",
+        "until": "2026-11-23"
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PARTIAL",
+          "reason": "基本面因子无 available_at/公告日，时点不可验证",
+          "needs": "财务公告日时点化（fundamentals 带 available_at）",
+          "unavailable_sub": [
+            "基本面时点"
+          ],
+          "evidence": {}
+        },
+        {
+          "id": "oos_economic",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {
+            "oos_excess": 0.014711,
+            "threshold": 0.0
+          }
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "PARTIAL",
+          "reason": "行业分层不可得（行业分类 0/331）",
+          "needs": "补齐行业分类数据",
+          "unavailable_sub": [
+            "行业分层"
+          ],
+          "evidence": {
+            "worst_year_excess": 0.004604,
+            "excess_without_top1": 0.014099
+          }
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "PARTIAL",
+          "reason": "容量近似不可得（无市值字段）",
+          "needs": "市值数据（用于容量近似）",
+          "unavailable_sub": [
+            "容量"
+          ],
+          "evidence": {
+            "turnover": 0.0316,
+            "limit": 0.5
+          }
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 2,
+        "fail": 0,
+        "partial": 3,
+        "unavailable": 1,
+        "eligible": true
+      },
+      "score": {
+        "total": 66.9,
+        "coverage": 0.7333,
+        "coverage_group": "高覆盖",
+        "rank": 1,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": 75.0,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "oos_excess": 78.6,
+              "oos_sharpe": 71.4
+            }
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": 92.9,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            },
+            "sub_scores": {
+              "year_win_rate": 92.9,
+              "regime_win_rate": 92.9
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": 59.5,
+            "coverage": 1.0,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [],
+            "unavailable_reason": {},
+            "sub_scores": {
+              "max_drawdown": 64.3,
+              "sortino": 71.4,
+              "recovery_days": 42.9
+            }
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": 92.9,
+            "coverage": 0.6667,
+            "reason": null,
+            "needs": null,
+            "unavailable_sub": [
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            },
+            "sub_scores": {
+              "turnover": 92.9,
+              "cost": 92.9
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": 0.495,
+        "stock_excess": 0.5446,
+        "portfolio_positive_period": 0.4,
+        "portfolio_excess": 0.8,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 5
+      },
+      "risk": {
+        "annual_return": -0.09199142353800116,
+        "annual_excess": 0.2839,
+        "max_drawdown": -0.027305,
+        "annual_vol": 0.0494,
+        "sharpe": -1.9284,
+        "sortino": -2.592,
+        "calmar": -3.369,
+        "turnover": 0.0316,
+        "cost": 5.9e-05,
+        "cost_note": "按**当前**费率回填历史（已知近似，上游 §5.4 要求按日期生效费率）",
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "未恢复",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 47
+        },
+        "holdout": {
+          "n": 101,
+          "excess": 0.014711,
+          "sharpe": -1.9284
+        },
+        "by_year": [
+          {
+            "year": 2026,
+            "n": 101,
+            "judged": 101,
+            "win_rate": 0.495
+          }
+        ],
+        "by_regime": [
+          {
+            "regime": "bear",
+            "n": 58,
+            "judged": 58,
+            "win_rate": 0.4655
+          },
+          {
+            "regime": "sideways",
+            "n": 43,
+            "judged": 43,
+            "win_rate": 0.5349
+          }
+        ],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {
+        "dead": [
+          "ev_ebitda",
+          "cash_div_ratio",
+          "rd_expense"
+        ],
+        "weight_share": 0.25,
+        "note": "25% 的权重落在恒定因子上（不报错、零区分度）"
+      },
+      "caveats": [
+        "基本面因子为 2026-10-25 单日快照，准封存区间内未更新 ⇒ 样本外结论降级",
+        "评估期按准封存期交易日历每 10 个交易日切段（共 5 期）；无样本的 0 期按空仓 0 收益计入，空仓期不算正收益期",
+        "25% 的权重落在恒定因子上（不报错、零区分度）"
+      ]
+    },
+    {
+      "strategy_id": "linyuan_quality",
+      "display_name": "林园多因子",
+      "family": "多因子",
+      "raw_name_variants": [],
+      "state": "DISCOVERED",
+      "state_reason": "已注册，尚未产出选股",
+      "state_evidence": {
+        "registered": 1
+      },
+      "sample": {
+        "live": 0,
+        "replay": 0,
+        "judged": 0,
+        "since": null,
+        "until": null
+      },
+      "gates": [
+        {
+          "id": "data_quality",
+          "result": "PARTIAL",
+          "reason": "基本面因子无 available_at/公告日，时点不可验证",
+          "needs": "财务公告日时点化（fundamentals 带 available_at）",
+          "unavailable_sub": [
+            "基本面时点"
+          ],
+          "evidence": {}
+        },
+        {
+          "id": "oos_economic",
+          "result": "UNAVAILABLE",
+          "reason": "无样本外结果（样本不足或基准缺失）",
+          "needs": "补足已判定样本 + index_prices 基准",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_single_dependency",
+          "result": "UNAVAILABLE",
+          "reason": "缺少分年份或剔除 top1 贡献后的结果",
+          "needs": "补足分年份样本",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "param_robustness",
+          "result": "UNAVAILABLE",
+          "reason": "无法做参数扰动测试",
+          "needs": "策略参数可配置化",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "capacity_turnover",
+          "result": "UNAVAILABLE",
+          "reason": "换手率不可得",
+          "needs": "补足调仓记录",
+          "unavailable_sub": [],
+          "evidence": {}
+        },
+        {
+          "id": "no_unexplained_anomaly",
+          "result": "PASS",
+          "reason": null,
+          "needs": null,
+          "unavailable_sub": [],
+          "evidence": {}
+        }
+      ],
+      "gate_summary": {
+        "pass": 1,
+        "fail": 0,
+        "partial": 1,
+        "unavailable": 4,
+        "eligible": true
+      },
+      "score": {
+        "total": null,
+        "coverage": 0.0,
+        "coverage_group": "低覆盖",
+        "rank": null,
+        "dimensions": [
+          {
+            "id": "oos_risk_adjusted",
+            "weight": 0.3,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无样本外结果",
+            "needs": "补足已判定样本 + index_prices 基准",
+            "unavailable_sub": [
+              "样本外超额收益",
+              "样本外 Sharpe"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "stability",
+            "weight": 0.25,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "分年份胜率",
+              "分市场状态胜率",
+              "行业分层"
+            ],
+            "unavailable_reason": {
+              "行业分层": "行业分类 0/331"
+            }
+          },
+          {
+            "id": "drawdown",
+            "weight": 0.2,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "最大回撤",
+              "Sortino",
+              "回撤恢复天数"
+            ],
+            "unavailable_reason": {}
+          },
+          {
+            "id": "calibration",
+            "weight": 0.15,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "无预测模型（上游文档 §8，第二期）",
+            "needs": "概率模型 + 独立校准集",
+            "unavailable_sub": [
+              "Brier Score",
+              "Log Loss"
+            ],
+            "unavailable_reason": {
+              "Brier Score": "无预测模型（上游文档 §8）",
+              "Log Loss": "无预测模型（上游文档 §8）"
+            }
+          },
+          {
+            "id": "turnover_cost_capacity",
+            "weight": 0.1,
+            "score": null,
+            "coverage": 0.0,
+            "reason": "该维度全部子项不可得",
+            "needs": "补齐数据后重算",
+            "unavailable_sub": [
+              "换手率",
+              "交易成本",
+              "容量"
+            ],
+            "unavailable_reason": {
+              "容量": "无市值字段"
+            }
+          }
+        ]
+      },
+      "win_rates": {
+        "stock_positive": null,
+        "stock_excess": null,
+        "portfolio_positive_period": null,
+        "portfolio_excess": null,
+        "probability_calibration": null,
+        "calibration_note": "不可得：无预测模型（上游文档 §8，第二期）",
+        "n_periods": 0
+      },
+      "risk": {
+        "annual_return": null,
+        "annual_excess": null,
+        "max_drawdown": null,
+        "annual_vol": null,
+        "sharpe": null,
+        "sortino": null,
+        "calmar": null,
+        "turnover": null,
+        "cost": null,
+        "cost_note": null,
+        "capacity": null,
+        "capacity_note": "不可得：无市值字段",
+        "worst_year": null,
+        "drawdown_recovery_days": null,
+        "recovery_status": "不可得",
+        "drawdown_recovery_days_note": "约：cohort 期数 × 10 个交易日（末段 cohort 可能不足 10 日）"
+      },
+      "oos": {
+        "dev": {
+          "n": 0
+        },
+        "holdout": {
+          "n": 0,
+          "excess": null,
+          "sharpe": null
+        },
+        "by_year": [],
+        "by_regime": [],
+        "by_industry": null,
+        "by_industry_note": "不可得：行业分类 0/331"
+      },
+      "dead_factors": {},
+      "caveats": [
+        "基本面因子为 2026-10-25 单日快照，准封存区间内未更新 ⇒ 样本外结论降级"
+      ]
+    }
+  ]
+}
